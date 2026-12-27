@@ -274,3 +274,34 @@ If the driver is missing on the **same boot**, an operator can request `bin/dp-a
 Firmware recovery never issues a flash, activation, reset or reboot. If a vendor inspection independently confirms an interrupted operation has ended with no pending change, use `bin/dp-agent recover -trust-key release-public.pem -confirm-source`. This requires the original running version and no conflicting staged or pending state. If the device identity differs or the journal is damaged, retain the files and investigate manually.
 
 Run `go test -race ./internal/journal ./plugins/linuxdriver ./plugins/firmware` for subprocess exit, lock inheritance, disk errors, backup and journal corruption, simulated boot changes, and device reconciliation tests. These fixtures do not reproduce a physical power failure or guarantee that a particular device can recover from an interrupted flash.
+
+## QEMU integration and fault injection (milestone 2.7)
+
+Run the [two-boot integration test](tests/qemu/run.sh) as an unprivileged user on x86-64 Linux. It uses QEMU software emulation, no guest network, a temporary ext4 image and a custom module with no hardware bindings. The host never loads the module. The guest runs the production agent binary with real kmod commands. Fault injection is confined to [guest wrappers](tests/qemu/inject.sh).
+
+### Requirements
+
+- Go 1.22+, Python 3, Bash, OpenSSL with Ed25519, GNU make, matching GCC, binutils, kmod, cpio, busybox-static, e2fsprogs and qemu-system-x86 with SeaBIOS. Include the administrative tool directories in PATH.
+- A matching readable Linux image, headers and module tree. Tested with Debian 13 cloud-amd64 kernel 6.12.117+deb13-cloud-amd64 and QEMU 10.0.13. The guest needs built-in ext4, virtio-pci, serial console, devtmpfs, initramfs support and loadable, unloadable test modules. Virtio block can be built in or a standalone module. Use an isolated test kernel that accepts the locally built fixture.
+- The script uses the running kernel release by default. Select an installed Debian cloud kernel explicitly when the host kernel is unsuitable.
+
+```sh
+KREL=6.12.117+deb13-cloud-amd64 bash tests/qemu/run.sh
+```
+
+Override KERNEL, MODDIR and KDIR for nonstandard kernel image, module tree and header build locations. BIOS and QEMU_DATA can override QEMU's firmware locations. No KVM access is required. Run only the host script. The init and injection scripts are guest-only.
+
+### What the guest checks
+
+The harness signs release plans with a temporary key. Only the public key, signed plans and cached payloads enter the initramfs. The first boot checks preflight and the following outcomes.
+
+| Serial marker | Assertion |
+| --- | --- |
+| DP_ROLLBACK_PASS | Version 3 rejects insertion and the agent reloads version 1. |
+| DP_RESTORE_PASS | Killing the agent after removal blocks another update. Explicit same-boot restoration recovers version 1. |
+| DP_RECONCILE_PASS | Killing the agent after successful insertion leaves version 2 running. Recovery recognizes the update. |
+| DP_UPDATE_PASS | The normal signed update reaches version 2 and records completion. |
+| DP_POWER_CUT | The host kills QEMU immediately after removal, before the wrapper returns. |
+| DP_REBOOT_PASS | The second guest reads the existing journal, rejects the previous boot's backup, then confirms the original module after the guest reloads it from the installation tree. |
+
+The script exits nonzero on a missing checkpoint or a 120-second per-boot timeout. It deletes temporary images and keys on exit. A forced VM stop tests guest crash recovery with a surviving virtual disk. Physical power loss, real device bindings and firmware flashing remain separate lab tests.
