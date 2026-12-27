@@ -1,0 +1,6 @@
+FROM scratch
+ARG TARGETARCH
+COPY ${TARGETARCH}/dp-agent /dp-agent
+USER 65532:65532
+ENTRYPOINT ["/dp-agent"]
+CMD ["-scan", "-node", "local"]

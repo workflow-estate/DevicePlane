@@ -331,3 +331,14 @@ gh attestation verify dpctl_0.1.0_linux_amd64.deb --repo workflow-estate/DeviceP
 ### Release process
 
 Pull requests and main run Go tests, cross-compilation, vulnerability scans, signed smoke tests and two-boot QEMU recovery. The security scan also runs weekly. To request a new experimental release, change packaging/version to a new vMAJOR.MINOR.PATCH on main or push a matching new version tag on a commit reachable from main. The release workflow reruns all three checks on the release commit. Only its publication job has write permissions. It validates GoReleaser output, generates a binary SPDX SBOM, signs checksums and the image with keyless Cosign, creates GitHub provenance attestations and uploads release assets. Existing releases are not overwritten.
+
+### Agent container
+
+The [dp-agent package](https://github.com/workflow-estate/DevicePlane/pkgs/container/dp-agent) supports Linux amd64 and arm64. It runs as UID 65532 and defaults to a single read-only PCI scan with the node label local. To identify a host explicitly, run the following on Linux.
+
+```sh
+docker run --rm --read-only --cap-drop ALL --network none \
+  ghcr.io/workflow-estate/dp-agent:v0.1.0 -scan -node "$(hostname)"
+```
+
+Inventory reflects the sysfs devices visible inside the container. The image exits after printing JSON. It includes the agent binary only. Use the native agent for privileged driver and firmware operations. The initial v0.1.0 image uses the existing signed release archives. Future releases publish and sign both images.
