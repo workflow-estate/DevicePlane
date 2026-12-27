@@ -230,3 +230,20 @@ func TestFirmwareManifest(t *testing.T) {
 		t.Fatal("slot substitution accepted")
 	}
 }
+
+func TestSignedTransitionPolicy(t *testing.T) {
+	f := setup(t)
+	b := f.bundle
+	mid := b.From
+	mid.Firmware = b.To.Firmware
+	b.Transitions = []sdk.Transition{
+		{From: b.From, To: mid, Activation: "live"},
+		{From: mid, To: b.To, Activation: "live"},
+	}
+	must(t, artifact.Sign(&b, f.key))
+	must(t, f.cache.Authenticate(b))
+	b.Transitions = nil
+	if f.cache.Authenticate(b) == nil {
+		t.Fatal("removing signed policy was accepted")
+	}
+}

@@ -1,0 +1,30 @@
+{
+  "host": "hv01",
+  "devices": [
+    {
+      "id": "nic0", "model": "demo-nic",
+      "from": {"firmware":"1","driver":"1"},
+      "to": {"firmware":"2","driver":"2"},
+      "transitions": [
+        {"from":{"firmware":"1","driver":"1"}, "to":{"firmware":"1","driver":"2"}, "activation":"live"},
+        {"from":{"firmware":"1","driver":"2"}, "to":{"firmware":"2","driver":"2"}, "activation":"host-reboot"}
+      ]
+    },
+    {
+      "id": "nvme0", "model": "demo-storage",
+      "from": {"firmware":"A","driver":"1"},
+      "to": {"firmware":"B","driver":"1"},
+      "transitions": [
+        {"from":{"firmware":"A","driver":"1"}, "to":{"firmware":"B","driver":"1"}, "activation":"host-reboot"}
+      ]
+    },
+    {
+      "id": "dpu0", "model": "demo-dpu", "after":["nic0"],
+      "from": {"firmware":"1","driver":"1"},
+      "to": {"firmware":"2","driver":"1"},
+      "transitions": [
+        {"from":{"firmware":"1","driver":"1"}, "to":{"firmware":"2","driver":"1"}, "activation":"device-reset"}
+      ]
+    }
+  ]
+}

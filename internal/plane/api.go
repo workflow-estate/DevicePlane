@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+
+	"github.com/workflow-estate/DevicePlane/planner"
 )
 
 // Each mutation works on a private snapshot. Publish only after atomic replacement.
@@ -70,9 +72,12 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var d Device
 	var p Plan
 	var v Result
+	var preview planner.Request
 	var body any
 	switch r.Method + " " + r.URL.Path {
 	case "GET /v1/state", "GET /v1/job":
+	case "POST /v1/plan":
+		body = &preview
 	case "POST /v1/devices":
 		body = &d
 	case "POST /v1/rollouts":
@@ -92,6 +97,16 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), 400)
 			return
 		}
+	}
+	if body == &preview {
+		plan, err := planner.Build(preview)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(plan)
+		return
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()

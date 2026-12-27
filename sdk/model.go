@@ -56,6 +56,7 @@ type FirmwareTarget struct {
 }
 
 type Bundle struct {
+	Transitions    []Transition    `json:"transitions,omitempty"`
 	FirmwareTarget *FirmwareTarget `json:"firmware_target,omitempty"`
 	Module         string          `json:"module,omitempty"`
 	Artifacts      *Artifacts      `json:"artifacts,omitempty"`
@@ -104,7 +105,7 @@ func (b Bundle) Validate() error {
 	if b.Module == "" && b.FirmwareTarget == nil && !slices.Equal(b.Order, []string{"firmware", "driver"}) && !slices.Equal(b.Order, []string{"driver", "firmware"}) {
 		return errors.New("order must include firmware and driver exactly once")
 	}
-	return nil
+	return b.checkOrder()
 }
 
 func (a Artifact) Validate() error {

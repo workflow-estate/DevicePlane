@@ -1,0 +1,13 @@
+{
+  "bundle": {
+    "model": "demo-nic",
+    "from": {"firmware":"1","driver":"1"},
+    "to": {"firmware":"2","driver":"3"},
+    "order": ["driver","firmware"],
+    "transitions": [
+      {"from":{"firmware":"1","driver":"1"}, "to":{"firmware":"1","driver":"3"}, "activation":"live"},
+      {"from":{"firmware":"1","driver":"3"}, "to":{"firmware":"2","driver":"3"}, "activation":"live"}
+    ]
+  },
+  "targets": ["canary","second"]
+}

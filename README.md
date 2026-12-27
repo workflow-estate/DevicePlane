@@ -200,3 +200,43 @@ Activation and verification authenticate the signed plan without downloading the
 | recovery-required | Write failed or its outcome is uncertain. Inspect the device before attempting another operation. |
 
 Only `verified` confirms a running version. A zero exit status can also mean an intermediate operation completed. Run `go test -race ./plugins/firmware ./cmd/dp-agent ./internal/artifact` to exercise command fixtures, explicit write authorization and signature binding.
+
+## Compatibility-aware host planning (milestone 2.5)
+
+Preview a maintenance window without contacting the host or changing controller state.
+
+```sh
+go run ./cmd/dpctl plan examples/host-plan.json
+```
+
+The same JSON request works with the running controller.
+
+```sh
+curl -fsS -H 'Content-Type: application/json' \
+  --data-binary @examples/host-plan.json http://127.0.0.1:8080/v1/plan
+```
+
+The [example](examples/host-plan.json) updates the NIC driver first. It then groups the NIC and storage firmware changes into one host reboot. The DPU depends on the NIC, so its device reset comes after the reboot and verification.
+
+### Inputs and ordering
+
+Provide one host and a list of devices. Each device has a unique ID, model, current and desired version pairs, approved directed transitions and optional prerequisite device IDs in `after`. Each prerequisite must reach its target and pass verification before the dependent starts. Independent devices are assumed to tolerate a shared reboot. Declare dependencies explicitly when they cannot.
+
+Use exact versions from a validated compatibility matrix. The planner treats versions as opaque strings. A transition permits only its stated direction. Include intermediate releases as additional edges when needed. The planner does not infer vendor support, probe hardware or check artifact availability.
+
+| Activation | Meaning |
+| --- | --- |
+| live | One component changes without a reset. |
+| device-reset | One component changes with a device reset. |
+| host-reboot | One component becomes active at the next host boot. |
+| joint-reboot | Both components change together at boot. Only declare this when the platform guarantees atomic activation. |
+
+The [planner](planner) searches each device's graph for the fewest host reboots, then device resets, then update steps. Equal-cost routes use discovery order. A device already at its target needs no update. Missing prerequisites, dependency cycles, malformed transitions and unreachable targets fail the whole request. HTTP previews return 422 for invalid plans and 400 for malformed input.
+
+### Reading a plan
+
+Process rounds in order. Within each round, complete and verify each sequential change before the next. Stage all changes in the reboot group, reboot once if the group is nonempty, then verify every expected version pair before moving on. Stop on drift or failure. These are instructions for a future executor. A preview cannot execute hardware operations, issue reboots or create a rollout.
+
+### Enforcing a simulator rollout order
+
+[The simulator example](examples/compatible-rollout.json) uses the same transition format inside a rollout bundle. Both controller and agent check every intermediate pair in the supplied order. Only direct live changes are accepted. Bridge releases, resets and reboots remain preview-only. The transition list is covered by the release signature when signed. Legacy simulator bundles without a policy retain their original behavior. Host previews are separate from signed release manifests.
