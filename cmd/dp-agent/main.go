@@ -22,6 +22,10 @@ func check(err error) {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "driver" {
+		check(driver(os.Args[2:]))
+		return
+	}
 	scan := flag.Bool("scan", false, "print Linux PCI inventory")
 	publish := flag.Bool("publish", false, "register scanned inventory")
 	node := flag.String("node", "", "node name for scanning")

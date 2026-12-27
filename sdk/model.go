@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -41,7 +42,13 @@ type Artifacts struct {
 	Driver   Artifact `json:"driver"`
 }
 
+var moduleName = regexp.MustCompile(`^[A-Za-z0-9_]{1,55}$`)
+
+// ValidModuleName accepts canonical Linux module names (underscores, not aliases).
+func ValidModuleName(name string) bool { return moduleName.MatchString(name) }
+
 type Bundle struct {
+	Module    string     `json:"module,omitempty"`
 	Artifacts *Artifacts `json:"artifacts,omitempty"`
 	Signature []byte     `json:"signature,omitempty"`
 	Model     string     `json:"model"`
@@ -51,12 +58,19 @@ type Bundle struct {
 }
 
 func (b Bundle) Validate() error {
+	if b.Module != "" {
+		if !ValidModuleName(b.Module) || !slices.Equal(b.Order, []string{"driver"}) || b.From.Firmware != b.To.Firmware || b.Artifacts == nil || b.Artifacts.Firmware != (Artifact{}) {
+			return errors.New("module releases require a driver-only signed transition and unchanged firmware")
+		}
+	}
 	if b.Artifacts != nil || len(b.Signature) > 0 {
 		if b.Artifacts == nil || len(b.Signature) != ed25519.SignatureSize {
-			return errors.New("signed artifact pair required")
+			return errors.New("signed artifacts required")
 		}
-		if err := b.Artifacts.Firmware.Validate(); err != nil {
-			return fmt.Errorf("firmware: %w", err)
+		if b.Module == "" {
+			if err := b.Artifacts.Firmware.Validate(); err != nil {
+				return fmt.Errorf("firmware: %w", err)
+			}
 		}
 		if err := b.Artifacts.Driver.Validate(); err != nil {
 			return fmt.Errorf("driver: %w", err)
@@ -68,7 +82,7 @@ func (b Bundle) Validate() error {
 	if !b.From.Valid() || !b.To.Valid() || b.From == b.To {
 		return errors.New("provide distinct complete version pairs")
 	}
-	if !slices.Equal(b.Order, []string{"firmware", "driver"}) && !slices.Equal(b.Order, []string{"driver", "firmware"}) {
+	if b.Module == "" && !slices.Equal(b.Order, []string{"firmware", "driver"}) && !slices.Equal(b.Order, []string{"driver", "firmware"}) {
 		return errors.New("order must include firmware and driver exactly once")
 	}
 	return nil

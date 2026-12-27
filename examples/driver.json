@@ -1,0 +1,17 @@
+{
+  "bundle": {
+    "module": "demo_nic",
+    "model": "demo-nic",
+    "from": {"firmware": "1", "driver": "1"},
+    "to": {"firmware": "1", "driver": "2"},
+    "order": ["driver"],
+    "artifacts": {
+      "driver": {
+        "url": "https://releases.example.org/demo_nic.ko",
+        "size": 1048576,
+        "sha256": "REPLACE_WITH_64_LOWERCASE_HEX_DIGITS"
+      }
+    }
+  },
+  "targets": []
+}

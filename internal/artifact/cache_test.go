@@ -184,3 +184,26 @@ func TestConcurrentStage(t *testing.T) {
 		t.Fatal(files)
 	}
 }
+
+func TestSignedDriverOnly(t *testing.T) {
+	f := setup(t)
+	b := f.bundle
+	b.Module = "demo"
+	b.Order = []string{"driver"}
+	b.To.Firmware = b.From.Firmware
+	b.Artifacts.Firmware = sdk.Artifact{}
+	must(t, artifact.Sign(&b, f.key))
+	staged, err := f.cache.Stage(context.Background(), b)
+	must(t, err)
+	if staged.Artifacts.Driver.Path == "" || staged.Artifacts.Firmware.Path != "" || f.requests.Load() != 1 {
+		t.Fatal("incorrect stage")
+	}
+	var s plane.State
+	if s.Start(plane.Plan{Bundle: b, Targets: []string{"a"}}) == nil {
+		t.Fatal("local plan accepted by fleet")
+	}
+	b.Module = "other"
+	if _, err := f.cache.Stage(context.Background(), b); err == nil {
+		t.Fatal("module substitution accepted")
+	}
+}

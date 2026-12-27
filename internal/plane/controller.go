@@ -81,6 +81,9 @@ func (s *State) Start(p Plan) error {
 		return errors.New("another rollout is running")
 	}
 	b := p.Bundle
+	if b.Module != "" {
+		return errors.New("module releases require local dp-agent driver execution")
+	}
 	if err := b.Validate(); err != nil {
 		return err
 	}

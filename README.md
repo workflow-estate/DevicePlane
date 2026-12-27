@@ -1,6 +1,6 @@
 # DevicePlane
 
-DevicePlane coordinates firmware and driver updates across physical and virtualised infrastructure. This first Go prototype runs locally. Real Linux PCI inventory is read-only. All update, drain, health check and recovery operations run in a simulator.
+DevicePlane coordinates firmware and driver updates across physical and virtualised infrastructure. This first Go prototype runs locally. Real Linux PCI inventory is read-only. Fleet rollouts run in a simulator. A separate local Linux driver command can replace an idle module for the current boot.
 
 ## Run the demo
 
@@ -89,7 +89,7 @@ Run `sh scripts/signed-smoke.sh` with Go, OpenSSL and Python 3 to try a complete
 
 ### Prepare a release
 
-Copy [the example plan](examples/upgrade.json) to `release.json`. Add an `artifacts` object inside `bundle`. Each entry needs a direct HTTPS URL, exact byte count and lowercase SHA-256 digest of the intended payload. Both components are required. Replace these illustrative values with your own.
+Copy [the example plan](examples/upgrade.json) to `release.json`. Add an `artifacts` object inside `bundle`. Each entry needs a direct HTTPS URL, exact byte count and lowercase SHA-256 digest of the intended payload. Both components are required for simulator bundles. Replace these illustrative values with your own.
 
 ```json
 {
@@ -133,3 +133,29 @@ bin/dpctl status
 - Each HTTPS request has a 15-minute timeout, rejects redirects and enforces the declared size up to 8 GiB per file. The agent hashes downloads while streaming to private temporary files. It syncs and renames each verified file within the cache directory. A verified first file can remain cached if the second fails.
 - The default cache is `.deviceplane-cache`. Use `-cache DIR` for a private directory under a trusted parent. Hits are rehashed. Corrupt entries trigger a new download. There is no automatic eviction.
 - Plugins receive both local paths through `Bundle.Artifacts` only after verification. Paths are excluded from JSON. The simulator exercises the workflow without installing either file. Release verification does not provide control-plane authentication, rollback protection against older signed releases or hardware compatibility certification.
+
+## Local Linux driver engine (milestone 2.3)
+
+The [driver engine](plugins/linuxdriver) supports a single idle, versioned, loadable module on a Linux maintenance host. Use a disposable test host with console access. The controller rejects module releases. No remote API request can invoke this command.
+
+1. Install the kmod tools and build the binaries as above. Use a trusted local workspace, cache, temporary directory and independently provisioned release public key.
+2. Copy [examples/driver.json](examples/driver.json) to `driver.json`. Set the actual module name, model, versions, HTTPS URL, byte count and SHA-256 digest of the uncompressed candidate .ko file. Keep firmware unchanged and targets empty. The module name is canonical, with underscores. Model and firmware are operator assertions. The agent checks the model against the command line and does not probe hardware firmware.
+3. Sign on the release machine and run preflight locally on the target.
+
+```sh
+bin/dpctl sign driver.json release-private.pem > signed-driver.json
+bin/dp-agent driver -module demo_nic -model demo-nic \
+  -trust-key release-public.pem -plan signed-driver.json
+```
+
+The default command stages files and reports readiness without changing any loaded module. Only an explicit `-apply` on the same command as root attempts replacement. Do not use this on a production system or a host that depends on this driver for access, storage or recovery.
+
+### Execution and recovery
+
+- Preflight checks the running module's version and live state, zero references, holders, visible driver bindings, module loading policy, installed rollback image, metadata and matching kernel vermagic. It checks the installed source version when sysfs exposes one. Both images must be uncompressed and report explicit versions.
+- The dependency walk reports prerequisites in dependency-first order. Missing or inactive dependencies, cycles and soft dependencies block the operation. The agent does not automatically load prerequisites or unload other modules.
+- Apply locks local DevicePlane driver operations, makes private copies, checks the candidate digest again and repeats the idle checks before removal. It invokes rmmod and insmod without force flags. The kernel still enforces its own ABI and module signature requirements. Bundle signing is a separate release check.
+- The agent verifies the live state and version. On load or verification failure, it attempts to restore the previous image. A failed transition exits nonzero even after successful recovery. Inspect the JSON status for `blocked`, `ready`, `updated`, `rolled-back` or `recovery-required`. The last status requires manual intervention. The agent refuses to remove a newly busy module during recovery.
+- This changes running state only. It does not install packages, preserve module arguments, rebuild initramfs, perform device health probes, unbind devices or persist an update across reboot. Use modules that work with default parameters. Temporary snapshots are not a crash journal. Other host tools can race the checks. Keep the host under exclusive maintenance.
+
+Run `go test -race ./plugins/linuxdriver ./internal/artifact` for isolated tests. They emulate sysfs and kmod and never modify the running kernel.

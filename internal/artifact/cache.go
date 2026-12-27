@@ -40,9 +40,11 @@ func (c Cache) Stage(ctx context.Context, b sdk.Bundle) (sdk.Bundle, error) {
 		return sdk.Bundle{}, errors.New("cache must be a private directory (0700)")
 	}
 	pair := *b.Artifacts
-	pair.Firmware.Path, err = c.fetch(ctx, pair.Firmware)
-	if err != nil {
-		return sdk.Bundle{}, fmt.Errorf("firmware: %w", err)
+	if b.Module == "" {
+		pair.Firmware.Path, err = c.fetch(ctx, pair.Firmware)
+		if err != nil {
+			return sdk.Bundle{}, fmt.Errorf("firmware: %w", err)
+		}
 	}
 	pair.Driver.Path, err = c.fetch(ctx, pair.Driver)
 	if err != nil {

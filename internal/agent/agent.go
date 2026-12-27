@@ -37,7 +37,7 @@ func Execute(ctx context.Context, registry *sdk.Registry, j plane.Job) (plane.Re
 // ExecuteWithCache requires signed artifacts when a trust key is configured.
 func ExecuteWithCache(ctx context.Context, registry *sdk.Registry, j plane.Job, cache *artifact.Cache) (plane.Result, error) {
 	d := j.Device
-	if d.Provider != "sim" || (d.Owner != "host" && d.Owner != "hypervisor") || d.Model != j.Bundle.Model || d.Current != j.Bundle.From {
+	if j.Bundle.Module != "" || d.Provider != "sim" || (d.Owner != "host" && d.Owner != "hypervisor") || d.Model != j.Bundle.Model || d.Current != j.Bundle.From {
 		return plane.Result{}, errors.New("incompatible or unauthorised job")
 	}
 	if err := j.Bundle.Validate(); err != nil {
