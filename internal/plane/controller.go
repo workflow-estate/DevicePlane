@@ -5,33 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
+
+	"github.com/workflow-estate/DevicePlane/sdk"
 )
 
-type Pair struct {
-	Firmware string `json:"firmware"`
-	Driver   string `json:"driver"`
-}
-
-func (p Pair) valid() bool {
-	return strings.TrimSpace(p.Firmware) != "" && strings.TrimSpace(p.Driver) != ""
-}
-
-type Device struct {
-	ID       string `json:"id"`
-	Model    string `json:"model"`
-	Owner    string `json:"owner"`
-	Provider string `json:"provider"`
-	Current  Pair   `json:"current"`
-	Module   string `json:"module,omitempty"`
-}
-
-type Bundle struct {
-	Model string   `json:"model"`
-	From  Pair     `json:"from"`
-	To    Pair     `json:"to"`
-	Order []string `json:"order"`
-}
+type Pair = sdk.Pair
+type Device = sdk.Device
+type Bundle = sdk.Bundle
 
 type Plan struct {
 	Bundle  Bundle   `json:"bundle"`
@@ -77,7 +57,7 @@ func (s *State) Register(d Device) error {
 	}
 	switch d.Provider {
 	case "sim":
-		if !d.Current.valid() {
+		if !d.Current.Valid() {
 			return errors.New("missing simulated versions")
 		}
 	case "pci":
@@ -101,11 +81,11 @@ func (s *State) Start(p Plan) error {
 		return errors.New("another rollout is running")
 	}
 	b := p.Bundle
-	if !b.From.valid() || !b.To.valid() || b.From == b.To || len(p.Targets) == 0 {
-		return errors.New("provide distinct complete version pairs and at least one target")
+	if err := b.Validate(); err != nil {
+		return err
 	}
-	if !slices.Equal(b.Order, []string{"firmware", "driver"}) && !slices.Equal(b.Order, []string{"driver", "firmware"}) {
-		return errors.New("order must include firmware and driver exactly once")
+	if len(p.Targets) == 0 {
+		return errors.New("missing targets")
 	}
 	seen := map[string]bool{}
 	for _, id := range p.Targets {

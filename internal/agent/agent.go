@@ -1,69 +1,90 @@
 package agent
 
 import (
+	"context"
 	"errors"
-	"os"
-	"path/filepath"
-	"strings"
 
 	"github.com/workflow-estate/DevicePlane/internal/plane"
+	"github.com/workflow-estate/DevicePlane/plugins/pci"
+	"github.com/workflow-estate/DevicePlane/plugins/sim"
+	"github.com/workflow-estate/DevicePlane/sdk"
 )
 
-// PCI reads Linux sysfs without probing or modifying hardware.
-func PCI(root, node, owner string) ([]plane.Device, error) {
-	if node == "" || strings.Contains(node, "/") {
-		return nil, errors.New("provide a unique node name without slashes")
-	}
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return nil, err
-	}
-	devices := []plane.Device{}
-	for _, e := range entries {
-		dir := filepath.Join(root, e.Name())
-		read := func(path string) string {
-			b, _ := os.ReadFile(filepath.Join(dir, path))
-			return strings.TrimSpace(string(b))
-		}
-		vendor, product := read("vendor"), read("device")
-		if vendor == "" || product == "" {
-			continue
-		}
-		d := plane.Device{ID: node + "/" + e.Name(), Owner: owner, Provider: "pci", Model: vendor + ":" + product}
-		if link, err := os.Readlink(filepath.Join(dir, "driver")); err == nil {
-			d.Module = filepath.Base(link)
-			d.Current.Driver = read("driver/module/version")
-		}
-		devices = append(devices, d)
-	}
-	return devices, nil
+func Builtins(root string, fail bool) (*sdk.Registry, error) {
+	return sdk.NewRegistry(pci.Plugin{Root: root}, sim.Plugin{FailHealth: fail})
 }
 
-// Simulate uses the controller snapshot as the simulated device's initial state.
-// No real device is ever opened. A failed health check restores both versions.
+// PCI keeps the original scanner entry point for local callers.
+func PCI(root, node, owner string) ([]plane.Device, error) {
+	return (pci.Plugin{Root: root}).Discover(context.Background(), node, owner)
+}
+
 func Simulate(j plane.Job, fail bool) (plane.Result, error) {
+	registry, err := Builtins("", fail)
+	if err != nil {
+		return plane.Result{}, err
+	}
+	return Execute(context.Background(), registry, j)
+}
+
+// Execute rejects non-simulator jobs even if a new updater is registered.
+// Once a session starts, report failures to the controller to stop the rollout.
+func Execute(ctx context.Context, registry *sdk.Registry, j plane.Job) (plane.Result, error) {
 	d := j.Device
 	if d.Provider != "sim" || (d.Owner != "host" && d.Owner != "hypervisor") || d.Model != j.Bundle.Model || d.Current != j.Bundle.From {
-		return plane.Result{}, errors.New("refusing incompatible simulation")
+		return plane.Result{}, errors.New("incompatible or unauthorised job")
 	}
-	r := plane.Result{ID: d.ID, Rollout: j.Rollout, Observed: d.Current, Steps: []string{"preflight", "drain"}}
-	for _, part := range j.Bundle.Order {
-		switch part {
-		case "firmware":
-			r.Observed.Firmware = j.Bundle.To.Firmware
-		case "driver":
-			r.Observed.Driver = j.Bundle.To.Driver
-		default:
-			return plane.Result{}, errors.New("unsupported component")
+	if err := j.Bundle.Validate(); err != nil {
+		return plane.Result{}, err
+	}
+	updater, err := registry.Updater(d.Provider)
+	if err != nil {
+		return plane.Result{}, err
+	}
+	session, err := updater.Open(ctx, d, j.Bundle)
+	if err != nil {
+		return plane.Result{}, err
+	}
+	r := plane.Result{ID: d.ID, Rollout: j.Rollout, Observed: d.Current, Steps: []string{"preflight"}}
+	step := func(name string, fn func(context.Context) error) bool {
+		r.Steps = append(r.Steps, name)
+		if err := fn(ctx); err != nil {
+			r.Steps = append(r.Steps, name+" failed: "+err.Error())
+			return false
 		}
-		r.Steps = append(r.Steps, "apply "+part)
+		return true
 	}
-	r.Steps = append(r.Steps, "verify")
-	r.Healthy = !fail && r.Observed == j.Bundle.To
-	if !r.Healthy {
-		r.Observed = d.Current
-		r.Steps = append(r.Steps, "rollback", "verify recovery")
+	verify := func(name string, want sdk.Pair) bool {
+		return step(name, func(ctx context.Context) error {
+			observed, err := session.Verify(ctx)
+			r.Observed = observed
+			if err != nil {
+				return err
+			}
+			if observed != want {
+				return errors.New("version mismatch")
+			}
+			return nil
+		})
 	}
-	r.Steps = append(r.Steps, "resume")
+	if !step("drain", session.Quiesce) {
+		return r, nil
+	}
+	applied := true
+	for _, part := range j.Bundle.Order {
+		fn := session.ApplyDriver
+		if part == "firmware" {
+			fn = session.ApplyFirmware
+		}
+		if !step("apply "+part, fn) {
+			applied = false
+			break
+		}
+	}
+	if applied && step("activate", session.Activate) && verify("verify", j.Bundle.To) {
+		r.Healthy = step("resume", session.Resume)
+	} else if step("rollback", session.Rollback) && verify("verify recovery", j.Bundle.From) {
+		step("resume", session.Resume)
+	}
 	return r, nil
 }

@@ -67,3 +67,18 @@ Real adapters need verified ownership across guests and hosts, signed artifacts,
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+## Device plugin SDK (milestone 2.1)
+
+The public [Go SDK](sdk/plugin.go) defines in-process plugins. Plugins are compiled into the agent and registered at startup. No shared objects or external plugin processes are loaded.
+
+| Provider | Discovery | Update session |
+| --- | --- | --- |
+| [pci](plugins/pci/pci.go) | Linux sysfs | Unavailable |
+| [sim](plugins/sim/sim.go) | CLI registration | In-memory simulation |
+
+To add a provider, implement `sdk.Plugin.Name` and one or both of `sdk.Discoverer` and `sdk.Updater`. Register it in `agent.Builtins`. Registration alone cannot enable hardware writes. The controller and agent both restrict updates to the simulator.
+
+Each call to `Updater.Open` validates the job without modifying the device and returns an isolated session. The agent quiesces the device, calls the two component methods in bundle order, activates, verifies both versions and resumes. On apply, activation or verification failure, the agent requests rollback and verifies the original versions before resuming. A failed rollback or recovery check leaves the simulated device paused for the remainder of that session. No session state survives process exit.
+
+Run `go test -race ./...` for capability, isolation, failure and controller tests. See [the test plugin](internal/agent/plugin_test.go) for a fault-injection example.

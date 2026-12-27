@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"log"
@@ -28,11 +29,16 @@ func main() {
 	fail := flag.Bool("fail-health", false, "simulate verification failure")
 	once := flag.Bool("once", false, "poll once and exit")
 	flag.Parse()
+	ctx := context.Background()
+	registry, err := agent.Builtins("/sys/bus/pci/devices", *fail)
+	check(err)
 	if *owner != "host" && *owner != "hypervisor" && *owner != "guest" {
 		log.Fatal("invalid owner")
 	}
 	if *scan && *id == "" {
-		devices, err := agent.PCI("/sys/bus/pci/devices", *node, *owner)
+		scanner, err := registry.Discovery("pci")
+		check(err)
+		devices, err := scanner.Discover(ctx, *node, *owner)
 		check(err)
 		if *publish {
 			for _, d := range devices {
@@ -62,7 +68,7 @@ func main() {
 			if job.Device.ID != *id || job.Device.Owner != *owner {
 				log.Fatal("job identity mismatch")
 			}
-			result, err := agent.Simulate(*job, *fail)
+			result, err := agent.Execute(ctx, registry, *job)
 			check(err)
 			check(client.Call("results", result, nil))
 			check(json.NewEncoder(os.Stdout).Encode(result))
