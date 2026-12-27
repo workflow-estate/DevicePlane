@@ -56,7 +56,7 @@ The API embeds the rollout controller. One process owns one JSON snapshot file. 
 | GET /v1/job?id=canary | Current assignment or JSON null |
 | POST /v1/results | Report observed versions, health and steps |
 
-Send JSON with Content-Type application/json. Clients default to http://127.0.0.1:8080 and accept DEVICEPLANE_URL. The server binds to loopback. Use on a trusted development machine only. There is no authentication or TLS.
+Send JSON with Content-Type application/json. Clients default to http://127.0.0.1:8080 and accept DEVICEPLANE_URL. The server binds to loopback by default. Only override -listen-address on an isolated network. Use on a trusted development machine only. There is no authentication or TLS.
 
 A bundle declares the exact model, source pair, target pair and component order. Operators supply compatibility information. DevicePlane checks these constraints but does not certify vendor compatibility. The next target becomes eligible only after a healthy report matching both target versions. Identical reports can be retried. Polling can redeliver a job, so run one simulator per ID. Offline agents leave the rollout waiting.
 
@@ -305,3 +305,29 @@ The harness signs release plans with a temporary key. Only the public key, signe
 | DP_REBOOT_PASS | The second guest reads the existing journal, rejects the previous boot's backup, then confirms the original module after the guest reloads it from the installation tree. |
 
 The script exits nonzero on a missing checkpoint or a 120-second per-boot timeout. It deletes temporary images and keys on exit. A forced VM stop tests guest crash recovery with a surviving virtual disk. Physical power loss, real device bindings and firmware flashing remain separate lab tests.
+
+## Experimental Linux releases
+
+[GitHub Releases](https://github.com/workflow-estate/DevicePlane/releases) distributes deviceplane, dp-agent and dpctl separately for amd64 and arm64. Choose a tar archive, Debian package or RPM. The agent package includes a disabled one-shot systemd service that logs local PCI inventory. Set the ownership label in /etc/deviceplane/agent.env. No service runs hardware writes.
+
+The control plane image is published at ghcr.io/workflow-estate/deviceplane with a version tag. It runs as UID 65532 and stores snapshots in /data. Keep this unauthenticated API on a trusted network. The image listens on all interfaces inside the container. Publish to loopback only and isolate it from untrusted containers.
+
+```sh
+docker run --rm -p 127.0.0.1:8080:8080 -v deviceplane-state:/data ghcr.io/workflow-estate/deviceplane:v0.1.0
+```
+
+### Check release downloads
+
+Download the checksum list and its Sigstore bundle alongside the desired packages. For a release built from main, first authenticate the list and then verify the files. For tag-triggered releases, use the exact tag ref in the workflow identity.
+
+```sh
+cosign verify-blob --bundle checksums.sigstore.json \
+  --certificate-identity https://github.com/workflow-estate/DevicePlane/.github/workflows/release.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
+sha256sum --check --ignore-missing checksums.txt
+gh attestation verify dpctl_0.1.0_linux_amd64.deb --repo workflow-estate/DevicePlane
+```
+
+### Release process
+
+Pull requests and main run Go tests, cross-compilation, vulnerability scans, signed smoke tests and two-boot QEMU recovery. The security scan also runs weekly. To request a new experimental release, change packaging/version to a new vMAJOR.MINOR.PATCH on main or push a matching new version tag on a commit reachable from main. The release workflow reruns all three checks on the release commit. Only its publication job has write permissions. It validates GoReleaser output, generates a binary SPDX SBOM, signs checksums and the image with keyless Cosign, creates GitHub provenance attestations and uploads release assets. Existing releases are not overwritten.

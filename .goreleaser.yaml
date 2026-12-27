@@ -1,0 +1,84 @@
+version: 2
+project_name: deviceplane
+builds:
+  - id: deviceplane
+    main: ./cmd/deviceplane
+    binary: deviceplane
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    goos: [linux]
+    goarch: [amd64, arm64]
+  - id: dp-agent
+    main: ./cmd/dp-agent
+    binary: dp-agent
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    goos: [linux]
+    goarch: [amd64, arm64]
+  - id: dpctl
+    main: ./cmd/dpctl
+    binary: dpctl
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    goos: [linux]
+    goarch: [amd64, arm64]
+archives:
+  - id: deviceplane
+    ids: [deviceplane]
+    formats: [tar.gz]
+    name_template: 'deviceplane_{{ .Version }}_linux_{{ .Arch }}'
+    files: [LICENSE, README.md]
+  - id: dp-agent
+    ids: [dp-agent]
+    formats: [tar.gz]
+    name_template: 'dp-agent_{{ .Version }}_linux_{{ .Arch }}'
+    files: [LICENSE, README.md]
+  - id: dpctl
+    ids: [dpctl]
+    formats: [tar.gz]
+    name_template: 'dpctl_{{ .Version }}_linux_{{ .Arch }}'
+    files: [LICENSE, README.md]
+nfpms:
+  - id: deviceplane
+    ids: [deviceplane]
+    package_name: deviceplane
+    file_name_template: 'deviceplane_{{ .Version }}_linux_{{ .Arch }}'
+    formats: [deb, rpm]
+    bindir: /usr/bin
+    maintainer: DevicePlane maintainers <241670432+workflow-estate@users.noreply.github.com>
+    homepage: https://github.com/workflow-estate/DevicePlane
+    description: DevicePlane control plane and rollout controller
+    license: MIT
+  - id: dp-agent
+    ids: [dp-agent]
+    package_name: dp-agent
+    file_name_template: 'dp-agent_{{ .Version }}_linux_{{ .Arch }}'
+    formats: [deb, rpm]
+    bindir: /usr/bin
+    maintainer: DevicePlane maintainers <241670432+workflow-estate@users.noreply.github.com>
+    homepage: https://github.com/workflow-estate/DevicePlane
+    description: DevicePlane local inventory and hardware maintenance agent
+    license: MIT
+    contents:
+      - src: packaging/dp-agent.service
+        dst: /usr/lib/systemd/system/dp-agent.service
+      - src: packaging/agent.env
+        dst: /etc/deviceplane/agent.env
+        type: config|noreplace
+  - id: dpctl
+    ids: [dpctl]
+    package_name: dpctl
+    file_name_template: 'dpctl_{{ .Version }}_linux_{{ .Arch }}'
+    formats: [deb, rpm]
+    bindir: /usr/bin
+    maintainer: DevicePlane maintainers <241670432+workflow-estate@users.noreply.github.com>
+    homepage: https://github.com/workflow-estate/DevicePlane
+    description: DevicePlane management CLI and release signer
+    license: MIT
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+changelog:
+  disable: true
+release:
+  disable: true

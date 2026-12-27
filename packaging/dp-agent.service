@@ -1,0 +1,21 @@
+[Unit]
+Description=DevicePlane read-only PCI inventory
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+Environment=DEVICEPLANE_OWNER=host
+EnvironmentFile=-/etc/deviceplane/agent.env
+ExecStart=/usr/bin/dp-agent -scan -node %H -owner ${DEVICEPLANE_OWNER}
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

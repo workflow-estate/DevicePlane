@@ -4,3 +4,4 @@
 
 /.deviceplane-cache/
 *.pem
+/dist/
