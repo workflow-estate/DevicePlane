@@ -10,9 +10,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
+	"github.com/workflow-estate/DevicePlane/internal/journal"
 	"github.com/workflow-estate/DevicePlane/sdk"
 )
 
@@ -33,6 +33,7 @@ func tool(ctx context.Context, name string, args ...string) (string, error) {
 		return "", err
 	}
 	cmd := exec.CommandContext(ctx, path, args...)
+	journal.Inherit(ctx, cmd)
 	cmd.Env = []string{"LC_ALL=C", "PATH=/usr/sbin:/usr/bin:/sbin:/bin"}
 	out, err := cmd.Output()
 	if err != nil {
@@ -54,20 +55,19 @@ func Run(ctx context.Context, b sdk.Bundle, apply bool) (Report, error) {
 			return blocked, err
 		}
 	}
-	if apply {
-		if os.Geteuid() != 0 {
-			return blocked, errors.New("apply requires root")
-		}
-		lock, err := os.OpenFile("/run/deviceplane-driver.lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
-		if err != nil {
-			return blocked, err
-		}
-		defer lock.Close()
-		if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-			return blocked, err
-		}
+	e := engine{root: "/", run: tool}
+	if !apply {
+		return e.execute(ctx, b, false)
 	}
-	return (engine{root: "/", run: tool}).execute(ctx, b, apply)
+	store, err := journal.Open()
+	if err != nil {
+		return blocked, err
+	}
+	defer store.Close()
+	if err := store.Check(b, "driver"); err != nil {
+		return blocked, err
+	}
+	return e.tracked(store.Context(ctx), b, true, store)
 }
 
 // Private copies protect both the rollback image and the verified candidate
@@ -101,6 +101,10 @@ func snapshot(src, dst string, want *sdk.Artifact) error {
 }
 
 func (e engine) execute(ctx context.Context, b sdk.Bundle, apply bool) (Report, error) {
+	return e.tracked(ctx, b, apply, nil)
+}
+
+func (e engine) tracked(ctx context.Context, b sdk.Bundle, apply bool, store *journal.Store) (report Report, result error) {
 	r := Report{Module: b.Module, From: b.From.Driver, To: b.To.Driver, Status: "blocked"}
 	if err := b.Validate(); err != nil {
 		return r, err
@@ -147,6 +151,32 @@ func (e engine) execute(ctx context.Context, b sdk.Bundle, apply bool) (Report, 
 	if err := e.idle(b.Module); err != nil {
 		return r, err
 	}
+	if store != nil {
+		if err := store.Begin(b, "driver", old); err != nil {
+			return r, err
+		}
+		defer func() {
+			phase := report.Status
+			if phase == "blocked" {
+				phase = "recovery-required"
+			}
+			if err := store.Mark(phase); err != nil {
+				report.Status = "recovery-required"
+				result = errors.Join(result, err)
+			}
+		}()
+		run := e.run
+		e.run = func(ctx context.Context, name string, args ...string) (string, error) {
+			phase := name
+			if name == "insmod" {
+				phase += ":" + filepath.Base(args[0])
+			}
+			if err := store.Mark("before:" + phase); err != nil {
+				return "", err
+			}
+			return run(ctx, name, args...)
+		}
+	}
 	// Once removal begins, caller cancellation must not skip recovery.
 	critical := context.WithoutCancel(ctx)
 	if _, err := e.run(critical, "rmmod", b.Module); err != nil {
@@ -189,4 +219,48 @@ func (e engine) restore(ctx context.Context, r Report, old string, loaded bool) 
 		return err
 	}
 	return e.verify(r.Module, r.From)
+}
+
+// Reconcile never unloads a module. Only an explicit restoration request
+// may load a verified snapshot, and only if the module is absent.
+func Reconcile(ctx context.Context, b sdk.Bundle, s *journal.Store, restore bool) (string, error) {
+	e := engine{root: "/", run: tool}
+	return e.reconcile(ctx, b, restore, s.Backup, s.Mark)
+}
+
+func (e engine) reconcile(ctx context.Context, b sdk.Bundle, restore bool, backup func() (string, error), mark func(string) error) (string, error) {
+	if _, err := os.Stat(e.module(b.Module)); err == nil {
+		if e.verify(b.Module, b.To.Driver) == nil {
+			return "updated", nil
+		}
+		if e.verify(b.Module, b.From.Driver) == nil {
+			return "source-confirmed", nil
+		}
+		return "recovery-required", errors.New("unexpected module state; refusing to unload")
+	} else if !os.IsNotExist(err) {
+		return "recovery-required", err
+	}
+	if !restore {
+		return "recovery-required", errors.New("module missing; inspect journal before explicit restoration")
+	}
+	path, err := backup()
+	if err != nil {
+		return "recovery-required", err
+	}
+	for field, want := range map[string]string{"name": b.Module, "version": b.From.Driver} {
+		got, err := e.run(ctx, "modinfo", "-F", field, path)
+		if err != nil || got != want {
+			return "recovery-required", errors.New("rollback module identity mismatch")
+		}
+	}
+	if err := mark("before:restore-driver"); err != nil {
+		return "recovery-required", err
+	}
+	if _, err := e.run(ctx, "insmod", path); err != nil {
+		return "recovery-required", err
+	}
+	if err := e.verify(b.Module, b.From.Driver); err != nil {
+		return "recovery-required", err
+	}
+	return "rolled-back", nil
 }

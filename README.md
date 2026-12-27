@@ -156,7 +156,7 @@ The default command stages files and reports readiness without changing any load
 - The dependency walk reports prerequisites in dependency-first order. Missing or inactive dependencies, cycles and soft dependencies block the operation. The agent does not automatically load prerequisites or unload other modules.
 - Apply locks local DevicePlane driver operations, makes private copies, checks the candidate digest again and repeats the idle checks before removal. It invokes rmmod and insmod without force flags. The kernel still enforces its own ABI and module signature requirements. Bundle signing is a separate release check.
 - The agent verifies the live state and version. On load or verification failure, it attempts to restore the previous image. A failed transition exits nonzero even after successful recovery. Inspect the JSON status for `blocked`, `ready`, `updated`, `rolled-back` or `recovery-required`. The last status requires manual intervention. The agent refuses to remove a newly busy module during recovery.
-- This changes running state only. It does not install packages, preserve module arguments, rebuild initramfs, perform device health probes, unbind devices or persist an update across reboot. Use modules that work with default parameters. Temporary snapshots are not a crash journal. Other host tools can race the checks. Keep the host under exclusive maintenance.
+- This changes running state only. It does not install packages, preserve module arguments, rebuild initramfs, perform device health probes, unbind devices or persist an update across reboot. Use modules that work with default parameters. Local writes use the recovery journal described below. Other host tools can race the checks. Keep the host under exclusive maintenance.
 
 Run `go test -race ./plugins/linuxdriver ./internal/artifact` for isolated tests. They emulate sysfs and kmod and never modify the running kernel.
 
@@ -187,7 +187,7 @@ bin/dp-agent firmware -plan signed-firmware.json -trust-key release-public.pem \
 
 The default operation is `preflight`. After maintenance preparation, root can explicitly select one write operation with `-operation stage -apply`, `-operation activate -apply` or `-operation install -apply`, according to the backend. Even staging may change persistent hardware state. The agent never requests a host reboot. For a fresh read after the device returns, use `-operation verify` without `-apply`.
 
-Activation and verification authenticate the signed plan without downloading the payload again. Activation checks identity and the reported staged revision. Version strings cannot prove the contents of a device slot. Maintain exclusive control between operations. There is no automatic firmware rollback or crash journal.
+Activation and verification authenticate the signed plan without downloading the payload again. Activation checks identity and the reported staged revision. Version strings cannot prove the contents of a device slot. Maintain exclusive control between operations. Local writes use the recovery journal below. Automatic firmware rollback is unavailable.
 
 | JSON status | Meaning |
 | --- | --- |
@@ -240,3 +240,37 @@ Process rounds in order. Within each round, complete and verify each sequential 
 ### Enforcing a simulator rollout order
 
 [The simulator example](examples/compatible-rollout.json) uses the same transition format inside a rollout bundle. Both controller and agent check every intermediate pair in the supplied order. Only direct live changes are accepted. Bridge releases, resets and reboots remain preview-only. The transition list is covered by the release signature when signed. Legacy simulator bundles without a policy retain their original behavior. Host previews are separate from signed release manifests.
+
+## Host transaction journal and recovery (milestone 2.6)
+
+Linux driver and firmware writes share one root-owned journal at `/var/lib/deviceplane/transaction.json`. Put this directory on persistent local storage that supports atomic rename and file and directory sync. Its mode must be 0700. Keep the original release public key available across reboots.
+
+The agent records the signed release, operation, boot IDs, timestamps and progress before issuing each modifying command. It syncs a temporary file, replaces the record and syncs the directory. A checksum detects accidental changes. Driver replacement saves a separate hashed copy of the original module before removal. A host lock is inherited by hardware commands. The latest transaction stays available until the next one starts.
+
+Only one unresolved hardware operation is allowed per host. A staged firmware release permits activation of that same signed release. Other writes remain blocked until reconciliation. Read-only preflight and firmware verification do not update the journal. Planner reboot groups remain previews. This journal covers local hardware commands, not distributed rollout execution.
+
+### After an interruption or planned reset
+
+Keep workloads drained. As root, inspect the journal and reconcile it against the running device using the trusted release key.
+
+```sh
+bin/dp-agent journal
+bin/dp-agent recover -trust-key release-public.pem
+```
+
+An empty journal prints `null`. For an open transaction, recovery authenticates the saved bundle without downloading artifacts and probes hardware. Inspect the final event. A pending status may return exit code zero. Repeating recovery on a completed transaction prints the saved outcome without probing again.
+
+| Last event | Next action |
+| --- | --- |
+| updated, verified | Check service and hardware health before resuming workloads. |
+| source-confirmed, rolled-back | Original version observed. Diagnose the failed update before trying again. |
+| staged | Inspect the staged revision. Activation requires the matching signed plan and an explicit local apply. |
+| reset-required, verification-pending | Follow the device maintenance procedure, then run recovery again. |
+| intent or before event | A command may have run. Reconcile before requesting another write. |
+| recovery-required | Inspect device identity, kernel logs and vendor status. Do not replay an uncertain flash. |
+
+If the driver is missing on the **same boot**, an operator can request `bin/dp-agent recover -trust-key release-public.pem -restore-driver`. The agent checks the saved digest, module name and original version before loading the backup. It never unloads an unexpected module during recovery. A changed boot ID blocks backup loading. Use the host's normal recovery procedure if a reboot left the module absent.
+
+Firmware recovery never issues a flash, activation, reset or reboot. If a vendor inspection independently confirms an interrupted operation has ended with no pending change, use `bin/dp-agent recover -trust-key release-public.pem -confirm-source`. This requires the original running version and no conflicting staged or pending state. If the device identity differs or the journal is damaged, retain the files and investigate manually.
+
+Run `go test -race ./internal/journal ./plugins/linuxdriver ./plugins/firmware` for subprocess exit, lock inheritance, disk errors, backup and journal corruption, simulated boot changes, and device reconciliation tests. These fixtures do not reproduce a physical power failure or guarantee that a particular device can recover from an interrupted flash.

@@ -10,8 +10,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
-	"syscall"
 
+	"github.com/workflow-estate/DevicePlane/internal/journal"
 	"github.com/workflow-estate/DevicePlane/sdk"
 )
 
@@ -30,6 +30,7 @@ func tool(ctx context.Context, name string, args ...string) ([]byte, error) {
 			continue
 		}
 		cmd := exec.CommandContext(ctx, path, args...)
+		journal.Inherit(ctx, cmd)
 		cmd.Env = []string{"LC_ALL=C", "PATH=/usr/sbin:/usr/bin:/sbin:/bin"}
 		out, err := cmd.Output()
 		if err != nil {
@@ -47,23 +48,24 @@ func tool(ctx context.Context, name string, args ...string) ([]byte, error) {
 // Run accepts a bundle authenticated by the agent's artifact cache.
 // Hardware mutations require local root and serialize with driver changes.
 func Run(ctx context.Context, b sdk.Bundle, op string) (Report, error) {
-	if op != "preflight" && op != "verify" {
-		if os.Geteuid() != 0 {
-			return Report{Status: "blocked"}, errors.New("firmware writes require root")
-		}
-		lock, err := os.OpenFile("/run/deviceplane-driver.lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
-		if err != nil {
-			return Report{Status: "blocked"}, err
-		}
-		defer lock.Close()
-		if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-			return Report{Status: "blocked"}, err
-		}
+	if op == "preflight" || op == "verify" {
+		return command(tool).execute(ctx, b, op, "/lib/firmware")
 	}
-	return command(tool).execute(ctx, b, op, "/lib/firmware")
+	store, err := journal.Open()
+	if err != nil {
+		return Report{Status: "blocked"}, err
+	}
+	defer store.Close()
+	if err := store.Check(b, op); err != nil {
+		return Report{Status: "blocked"}, err
+	}
+	return command(tool).tracked(store.Context(ctx), b, op, "/lib/firmware", store)
 }
 
 func (run command) execute(ctx context.Context, b sdk.Bundle, op, fwdir string) (Report, error) {
+	return run.tracked(ctx, b, op, fwdir, nil)
+}
+func (run command) tracked(ctx context.Context, b sdk.Bundle, op, fwdir string, store *journal.Store) (report Report, result error) {
 	r := Report{Operation: op, Status: "blocked"}
 	if err := b.Validate(); err != nil {
 		return r, err
@@ -150,7 +152,29 @@ func (run command) execute(ctx context.Context, b sdk.Bundle, op, fwdir string) 
 		return r, err
 	}
 	r.Status = "recovery-required"
-	if err := run.write(context.WithoutCancel(ctx), t, op, path); err != nil {
+	writer := run
+	if store != nil {
+		if err := store.Begin(b, op, ""); err != nil {
+			return r, err
+		}
+		defer func() {
+			if err := store.Mark(report.Status); err != nil {
+				report.Status = "recovery-required"
+				result = errors.Join(result, err)
+			}
+		}()
+		writer = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			step := args[0]
+			if name == "devlink" {
+				step = args[1]
+			}
+			if err := store.Mark("before:" + name + ":" + step); err != nil {
+				return nil, err
+			}
+			return run(ctx, name, args...)
+		}
+	}
+	if err := writer.write(context.WithoutCancel(ctx), t, op, path); err != nil {
 		return r, err
 	}
 	after, err := observe()
@@ -236,4 +260,44 @@ func copyImage(a sdk.Artifact, backend, fwdir string) (string, func(), error) {
 		name = filepath.Base(name)
 	}
 	return name, cleanup, nil
+}
+
+// Reconcile probes the device without replaying any firmware command.
+func Reconcile(ctx context.Context, b sdk.Bundle, op string, confirmSource bool) (string, error) {
+	return command(tool).reconcile(ctx, b, op, confirmSource)
+}
+func (run command) reconcile(ctx context.Context, b sdk.Bundle, op string, confirmSource bool) (string, error) {
+	t := *b.FirmwareTarget
+	o, err := run.probe(ctx, t)
+	if err != nil {
+		return "recovery-required", err
+	}
+	if o.model != b.Model || o.serial != t.Serial {
+		return "recovery-required", errors.New("firmware device identity changed")
+	}
+	if o.running != b.From.Firmware && o.running != b.To.Firmware {
+		return "recovery-required", errors.New("unrecognized running firmware")
+	}
+	if o.waiting {
+		return "verification-pending", nil
+	}
+	if o.running == b.To.Firmware {
+		if t.Backend == "nvme" && (o.active != t.Slot || o.pending != 0) {
+			return "recovery-required", errors.New("NVMe active or pending slot mismatch")
+		}
+		return "verified", nil
+	}
+	if o.pending != 0 {
+		if t.Backend == "nvme" && o.pending == t.Slot && o.stored == b.To.Firmware {
+			return "reset-required", nil
+		}
+		return "recovery-required", errors.New("unexpected pending slot")
+	}
+	if o.stored == b.To.Firmware && op == "stage" && (t.Backend != "nvme" || t.Slot != o.active) {
+		return "staged", nil
+	}
+	if confirmSource && (o.stored == "" || o.stored == o.running) {
+		return "source-confirmed", nil
+	}
+	return "recovery-required", errors.New("source still running; inspect vendor status before retry")
 }

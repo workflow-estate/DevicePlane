@@ -201,3 +201,33 @@ func TestRejectBeforeRemoval(t *testing.T) {
 		})
 	}
 }
+
+func TestCrashReconciliation(t *testing.T) {
+	h := fixture(t)
+	path := filepath.Join(h.root, "previous.ko")
+	h.write("previous.ko", "old")
+	marked := false
+	reconcile := func(restore bool) (string, error) {
+		return h.reconcile(context.Background(), h.b, restore, func() (string, error) { return path, nil }, func(phase string) error { marked = phase == "before:restore-driver"; return nil })
+	}
+	if phase, err := reconcile(false); phase != "source-confirmed" || err != nil {
+		t.Fatal(phase, err)
+	}
+	h.load("2")
+	if phase, err := reconcile(true); phase != "updated" || err != nil {
+		t.Fatal(phase, err)
+	}
+	h.load("other")
+	if _, err := reconcile(true); err == nil {
+		t.Fatal("unknown version")
+	}
+	if err := os.RemoveAll(h.module("demo")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reconcile(false); err == nil || len(h.calls) != 0 {
+		t.Fatal("unrequested restore")
+	}
+	if phase, err := reconcile(true); phase != "rolled-back" || err != nil || !marked || strings.Join(h.calls, " ") != "old" {
+		t.Fatal(phase, err, h.calls)
+	}
+}

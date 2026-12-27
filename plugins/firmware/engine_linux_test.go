@@ -194,3 +194,27 @@ func TestFailedDownloadStopsCommit(t *testing.T) {
 		t.Fatal(f.writes)
 	}
 }
+
+func TestReconcileWithoutWrites(t *testing.T) {
+	f := setup(t, "nvme")
+	expect := func(op, want string, confirm bool) {
+		t.Helper()
+		got, err := command(f.run).reconcile(context.Background(), f.b, op, confirm)
+		if got != want || (err != nil) != (want == "recovery-required") || len(f.writes) != 0 {
+			t.Fatal(got, err, f.writes)
+		}
+	}
+	expect("stage", "recovery-required", false)
+	expect("stage", "source-confirmed", true)
+	f.stored = "2"
+	expect("stage", "staged", false)
+	expect("activate", "recovery-required", false)
+	f.pending = 2
+	expect("activate", "reset-required", false)
+	f.active = 2
+	f.pending = 0
+	f.running = "2"
+	expect("activate", "verified", false)
+	f.b.FirmwareTarget.Serial = "different"
+	expect("activate", "recovery-required", true)
+}
