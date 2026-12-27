@@ -1,0 +1,9 @@
+{
+  "bundle": {
+    "model": "demo-nic",
+    "from": {"firmware": "1", "driver": "1"},
+    "to": {"firmware": "2", "driver": "3"},
+    "order": ["firmware", "driver"]
+  },
+  "targets": ["canary", "second"]
+}
