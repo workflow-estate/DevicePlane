@@ -22,6 +22,10 @@ func check(err error) {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "firmware" {
+		check(firmwareCommand(os.Args[2:]))
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "driver" {
 		check(driver(os.Args[2:]))
 		return

@@ -81,6 +81,9 @@ func (s *State) Start(p Plan) error {
 		return errors.New("another rollout is running")
 	}
 	b := p.Bundle
+	if b.FirmwareTarget != nil {
+		return errors.New("firmware releases require local dp-agent firmware execution")
+	}
 	if b.Module != "" {
 		return errors.New("module releases require local dp-agent driver execution")
 	}

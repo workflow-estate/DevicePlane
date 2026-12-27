@@ -22,15 +22,23 @@ type Cache struct {
 	Transport http.RoundTripper
 }
 
-// Stage authenticates the manifest before any network access. A configured
-// cache requires a signature even if a caller strips the artifact metadata.
-func (c Cache) Stage(ctx context.Context, b sdk.Bundle) (sdk.Bundle, error) {
+// Authenticate checks release metadata without downloading the payload.
+func (c Cache) Authenticate(b sdk.Bundle) error {
 	if err := b.Validate(); err != nil {
-		return sdk.Bundle{}, err
+		return err
 	}
 	msg, err := message(b)
 	if err != nil || b.Artifacts == nil || len(c.Key) != ed25519.PublicKeySize || !ed25519.Verify(c.Key, msg, b.Signature) {
-		return sdk.Bundle{}, errors.New("missing or invalid release signature")
+		return errors.New("missing or invalid release signature")
+	}
+	return nil
+}
+
+// Stage authenticates the manifest before any network access. A configured
+// cache requires a signature even if a caller strips the artifact metadata.
+func (c Cache) Stage(ctx context.Context, b sdk.Bundle) (sdk.Bundle, error) {
+	if err := c.Authenticate(b); err != nil {
+		return sdk.Bundle{}, err
 	}
 	if err := os.MkdirAll(c.Dir, 0700); err != nil {
 		return sdk.Bundle{}, err
@@ -46,9 +54,11 @@ func (c Cache) Stage(ctx context.Context, b sdk.Bundle) (sdk.Bundle, error) {
 			return sdk.Bundle{}, fmt.Errorf("firmware: %w", err)
 		}
 	}
-	pair.Driver.Path, err = c.fetch(ctx, pair.Driver)
-	if err != nil {
-		return sdk.Bundle{}, fmt.Errorf("driver: %w", err)
+	if b.FirmwareTarget == nil {
+		pair.Driver.Path, err = c.fetch(ctx, pair.Driver)
+		if err != nil {
+			return sdk.Bundle{}, fmt.Errorf("driver: %w", err)
+		}
 	}
 	b.Artifacts = &pair
 	return b, nil

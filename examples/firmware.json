@@ -1,0 +1,22 @@
+{
+  "bundle": {
+    "firmware_target": {
+      "backend": "devlink",
+      "device": "pci/0000:01:00.0",
+      "serial": "EXAMPLE-SERIAL",
+      "version_key": "fw"
+    },
+    "model": "EXAMPLE-BOARD",
+    "from": {"firmware": "1", "driver": "1"},
+    "to": {"firmware": "2", "driver": "1"},
+    "order": ["firmware"],
+    "artifacts": {
+      "firmware": {
+        "url": "https://releases.example.org/image.bin",
+        "size": 1048576,
+        "sha256": "REPLACE_WITH_64_LOWERCASE_HEX_DIGITS"
+      }
+    }
+  },
+  "targets": []
+}

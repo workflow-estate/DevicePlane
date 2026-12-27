@@ -47,17 +47,34 @@ var moduleName = regexp.MustCompile(`^[A-Za-z0-9_]{1,55}$`)
 // ValidModuleName accepts canonical Linux module names (underscores, not aliases).
 func ValidModuleName(name string) bool { return moduleName.MatchString(name) }
 
+type FirmwareTarget struct {
+	Backend    string `json:"backend"`
+	Device     string `json:"device"`
+	Serial     string `json:"serial,omitempty"`
+	VersionKey string `json:"version_key,omitempty"`
+	Slot       int    `json:"slot,omitempty"`
+}
+
 type Bundle struct {
-	Module    string     `json:"module,omitempty"`
-	Artifacts *Artifacts `json:"artifacts,omitempty"`
-	Signature []byte     `json:"signature,omitempty"`
-	Model     string     `json:"model"`
-	From      Pair       `json:"from"`
-	To        Pair       `json:"to"`
-	Order     []string   `json:"order"`
+	FirmwareTarget *FirmwareTarget `json:"firmware_target,omitempty"`
+	Module         string          `json:"module,omitempty"`
+	Artifacts      *Artifacts      `json:"artifacts,omitempty"`
+	Signature      []byte          `json:"signature,omitempty"`
+	Model          string          `json:"model"`
+	From           Pair            `json:"from"`
+	To             Pair            `json:"to"`
+	Order          []string        `json:"order"`
 }
 
 func (b Bundle) Validate() error {
+	if t := b.FirmwareTarget; t != nil {
+		if b.Module != "" || b.Artifacts == nil || b.Artifacts.Driver != (Artifact{}) || !slices.Equal(b.Order, []string{"firmware"}) || b.From.Driver != b.To.Driver {
+			return errors.New("firmware-only release requires unchanged driver and one firmware artifact")
+		}
+		if err := t.Validate(); err != nil {
+			return err
+		}
+	}
 	if b.Module != "" {
 		if !ValidModuleName(b.Module) || !slices.Equal(b.Order, []string{"driver"}) || b.From.Firmware != b.To.Firmware || b.Artifacts == nil || b.Artifacts.Firmware != (Artifact{}) {
 			return errors.New("module releases require a driver-only signed transition and unchanged firmware")
@@ -72,8 +89,10 @@ func (b Bundle) Validate() error {
 				return fmt.Errorf("firmware: %w", err)
 			}
 		}
-		if err := b.Artifacts.Driver.Validate(); err != nil {
-			return fmt.Errorf("driver: %w", err)
+		if b.FirmwareTarget == nil {
+			if err := b.Artifacts.Driver.Validate(); err != nil {
+				return fmt.Errorf("driver: %w", err)
+			}
 		}
 	}
 	if strings.TrimSpace(b.Model) == "" {
@@ -82,7 +101,7 @@ func (b Bundle) Validate() error {
 	if !b.From.Valid() || !b.To.Valid() || b.From == b.To {
 		return errors.New("provide distinct complete version pairs")
 	}
-	if b.Module == "" && !slices.Equal(b.Order, []string{"firmware", "driver"}) && !slices.Equal(b.Order, []string{"driver", "firmware"}) {
+	if b.Module == "" && b.FirmwareTarget == nil && !slices.Equal(b.Order, []string{"firmware", "driver"}) && !slices.Equal(b.Order, []string{"driver", "firmware"}) {
 		return errors.New("order must include firmware and driver exactly once")
 	}
 	return nil
@@ -101,4 +120,24 @@ func (a Artifact) Validate() error {
 		return errors.New("expected lowercase SHA-256 hex")
 	}
 	return nil
+}
+
+func (t FirmwareTarget) Validate() error {
+	matches := func(pattern string) bool { ok, _ := regexp.MatchString(pattern, t.Device); return ok }
+	serial := strings.TrimSpace(t.Serial) != ""
+	switch t.Backend {
+	case "devlink":
+		if matches(`^pci/[0-9a-f]{4}:[0-9a-f]{2}:[01][0-9a-f][.][0-7]$`) && t.Slot == 0 && serial && strings.TrimSpace(t.VersionKey) != "" {
+			return nil
+		}
+	case "nvme":
+		if matches(`^/dev/nvme(0|[1-9][0-9]*)$`) && t.Slot >= 1 && t.Slot <= 7 && serial && t.VersionKey == "" {
+			return nil
+		}
+	case "fwupd":
+		if matches(`^[a-f0-9]{40}$`) && t.Slot == 0 && t.VersionKey == "" && t.Serial == "" {
+			return nil
+		}
+	}
+	return errors.New("invalid firmware backend, device identity or activation parameters")
 }

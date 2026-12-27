@@ -207,3 +207,26 @@ func TestSignedDriverOnly(t *testing.T) {
 		t.Fatal("module substitution accepted")
 	}
 }
+
+func TestFirmwareManifest(t *testing.T) {
+	f := setup(t)
+	b := f.bundle
+	b.FirmwareTarget = &sdk.FirmwareTarget{Device: "/dev/nvme0", Backend: "nvme", Slot: 2, Serial: "serial"}
+	b.Order = []string{"firmware"}
+	b.Artifacts.Driver = sdk.Artifact{}
+	b.To.Driver = b.From.Driver
+	must(t, artifact.Sign(&b, f.key))
+	staged, err := f.cache.Stage(context.Background(), b)
+	must(t, err)
+	if staged.Artifacts.Firmware.Path == "" || staged.Artifacts.Driver.Path != "" || f.requests.Load() != 1 {
+		t.Fatal("unexpected firmware stage")
+	}
+	var s plane.State
+	if s.Start(plane.Plan{Bundle: b, Targets: []string{"a"}}) == nil {
+		t.Fatal("fleet accepted firmware")
+	}
+	b.FirmwareTarget.Slot = 3
+	if f.cache.Authenticate(b) == nil {
+		t.Fatal("slot substitution accepted")
+	}
+}

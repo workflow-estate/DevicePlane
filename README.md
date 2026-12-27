@@ -1,6 +1,6 @@
 # DevicePlane
 
-DevicePlane coordinates firmware and driver updates across physical and virtualised infrastructure. This first Go prototype runs locally. Real Linux PCI inventory is read-only. Fleet rollouts run in a simulator. A separate local Linux driver command can replace an idle module for the current boot.
+DevicePlane coordinates firmware and driver updates across physical and virtualised infrastructure. This first Go prototype runs locally. Real Linux PCI inventory is read-only. Fleet rollouts run in a simulator. Separate local Linux commands can replace an idle module or update device firmware.
 
 ## Run the demo
 
@@ -159,3 +159,44 @@ The default command stages files and reports readiness without changing any load
 - This changes running state only. It does not install packages, preserve module arguments, rebuild initramfs, perform device health probes, unbind devices or persist an update across reboot. Use modules that work with default parameters. Temporary snapshots are not a crash journal. Other host tools can race the checks. Keep the host under exclusive maintenance.
 
 Run `go test -race ./plugins/linuxdriver ./internal/artifact` for isolated tests. They emulate sysfs and kmod and never modify the running kernel.
+
+## Local firmware engine (milestone 2.4)
+
+The [Linux firmware engine](plugins/firmware) operates on one explicitly selected device. Fleet execution is disabled. These adapters have been tested with command fixtures only. Firmware changes can interrupt service and may be irreversible. Use a dedicated lab host with exclusive device ownership, drained workloads, console access and a vendor recovery procedure. The agent does not establish those conditions for you.
+
+### Prepare a signed release
+
+Copy [examples/firmware.json](examples/firmware.json) to `firmware.json`. Set the exact device identity, model, versions, URL, byte count and SHA-256 digest. Keep the driver version unchanged and targets empty. The unchanged driver is an operator assertion. Use the key setup from milestone 2.2. Keep the private signing key off the device host.
+
+| Backend | Signed firmware_target fields | Supported model and operations |
+| --- | --- | --- |
+| devlink | backend, device (pci/0000:01:00.0), serial, version_key | Requires fixed board.id as model, serial_number (or board.serial_number), and the selected running version field. Stage uses a temporary file in /lib/firmware. Activation uses fw_activate and requires the target stored version. |
+| nvme | backend, device (/dev/nvme0), serial, slot (1–7) | Use controller model and serial. A dword-aligned payload goes to an empty, writable, inactive slot. Stage commits action 0. Activate selects the staged revision for the next reset with action 2. No controller reset is issued. |
+| fwupd | backend, device (full lowercase 40-character device ID) | Use the exact device Name as model. Requires an updatable device, a CAB archive and fwupdmgr with device-specific local-install support. Install combines device operations. |
+
+Use the backend name from the first column as the value of backend. The signature includes the target and release metadata. Provision trusted tools and storage locally. Preflight downloads and verifies the payload, checks device identity and inspects the running version without requesting a write.
+
+```sh
+# Release machine
+bin/dpctl sign firmware.json release-private.pem > signed-firmware.json
+
+# Target host
+bin/dp-agent firmware -plan signed-firmware.json -trust-key release-public.pem \
+  -device pci/0000:01:00.0
+```
+
+The default operation is `preflight`. After maintenance preparation, root can explicitly select one write operation with `-operation stage -apply`, `-operation activate -apply` or `-operation install -apply`, according to the backend. Even staging may change persistent hardware state. The agent never requests a host reboot. For a fresh read after the device returns, use `-operation verify` without `-apply`.
+
+Activation and verification authenticate the signed plan without downloading the payload again. Activation checks identity and the reported staged revision. Version strings cannot prove the contents of a device slot. Maintain exclusive control between operations. There is no automatic firmware rollback or crash journal.
+
+| JSON status | Meaning |
+| --- | --- |
+| ready | Preflight checks passed. Vendor acceptance and activation support remain untested. |
+| staged | Device reports the target stored version. |
+| reset-required | NVMe reports the selected slot pending reset. Arrange maintenance separately and verify again. |
+| verification-pending | Check the fwupd device instructions and verify again after completing any required steps. |
+| verified | The device reports the target running version. Workload health needs separate checks. |
+| blocked | A prerequisite failed or the requested version could not be verified. |
+| recovery-required | Write failed or its outcome is uncertain. Inspect the device before attempting another operation. |
+
+Only `verified` confirms a running version. A zero exit status can also mean an intermediate operation completed. Run `go test -race ./plugins/firmware ./cmd/dp-agent ./internal/artifact` to exercise command fixtures, explicit write authorization and signature binding.

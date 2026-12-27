@@ -5,3 +5,5 @@ package main
 import "errors"
 
 func driver([]string) error { return errors.New("driver updates require Linux") }
+
+func firmwareCommand([]string) error { return errors.New("firmware updates require Linux") }
