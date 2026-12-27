@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/workflow-estate/DevicePlane/internal/agent"
+	"github.com/workflow-estate/DevicePlane/internal/artifact"
 	"github.com/workflow-estate/DevicePlane/internal/client"
 	"github.com/workflow-estate/DevicePlane/internal/plane"
 )
@@ -28,6 +29,8 @@ func main() {
 	id := flag.String("sim", "", "simulator device ID")
 	fail := flag.Bool("fail-health", false, "simulate verification failure")
 	once := flag.Bool("once", false, "poll once and exit")
+	trust := flag.String("trust-key", "", "Ed25519 public key PEM, requires signed bundles")
+	cacheDir := flag.String("cache", ".deviceplane-cache", "private artifact cache directory")
 	flag.Parse()
 	ctx := context.Background()
 	registry, err := agent.Builtins("/sys/bus/pci/devices", *fail)
@@ -51,6 +54,12 @@ func main() {
 	if *id == "" || *scan || *publish {
 		log.Fatal("choose -scan -node NAME [-publish] or -sim ID")
 	}
+	var cache *artifact.Cache
+	if *trust != "" {
+		key, err := artifact.PublicKey(*trust)
+		check(err)
+		cache = &artifact.Cache{Dir: *cacheDir, Key: key}
+	}
 	d := plane.Device{ID: *id, Model: "demo-nic", Owner: *owner, Provider: "sim", Current: plane.Pair{Firmware: "1", Driver: "1"}}
 	var state plane.State
 	check(client.Call("state", nil, &state))
@@ -68,7 +77,7 @@ func main() {
 			if job.Device.ID != *id || job.Device.Owner != *owner {
 				log.Fatal("job identity mismatch")
 			}
-			result, err := agent.Execute(ctx, registry, *job)
+			result, err := agent.ExecuteWithCache(ctx, registry, *job, cache)
 			check(err)
 			check(client.Call("results", result, nil))
 			check(json.NewEncoder(os.Stdout).Encode(result))

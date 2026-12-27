@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/workflow-estate/DevicePlane/internal/artifact"
 	"github.com/workflow-estate/DevicePlane/internal/plane"
 	"github.com/workflow-estate/DevicePlane/plugins/pci"
 	"github.com/workflow-estate/DevicePlane/plugins/sim"
@@ -30,6 +31,11 @@ func Simulate(j plane.Job, fail bool) (plane.Result, error) {
 // Execute rejects non-simulator jobs even if a new updater is registered.
 // Once a session starts, report failures to the controller to stop the rollout.
 func Execute(ctx context.Context, registry *sdk.Registry, j plane.Job) (plane.Result, error) {
+	return ExecuteWithCache(ctx, registry, j, nil)
+}
+
+// ExecuteWithCache requires signed artifacts when a trust key is configured.
+func ExecuteWithCache(ctx context.Context, registry *sdk.Registry, j plane.Job, cache *artifact.Cache) (plane.Result, error) {
 	d := j.Device
 	if d.Provider != "sim" || (d.Owner != "host" && d.Owner != "hypervisor") || d.Model != j.Bundle.Model || d.Current != j.Bundle.From {
 		return plane.Result{}, errors.New("incompatible or unauthorised job")
@@ -41,11 +47,24 @@ func Execute(ctx context.Context, registry *sdk.Registry, j plane.Job) (plane.Re
 	if err != nil {
 		return plane.Result{}, err
 	}
+	r := plane.Result{ID: d.ID, Rollout: j.Rollout, Observed: d.Current, Steps: []string{"preflight"}}
+	if cache != nil || j.Bundle.Artifacts != nil {
+		if cache == nil {
+			r.Steps = append(r.Steps, "artifact verification failed: no trust key")
+			return r, nil
+		}
+		j.Bundle, err = cache.Stage(ctx, j.Bundle)
+		if err != nil {
+			r.Steps = append(r.Steps, "artifact verification failed: "+err.Error())
+			return r, nil
+		}
+		r.Steps = append(r.Steps, "verified firmware and driver")
+	}
 	session, err := updater.Open(ctx, d, j.Bundle)
 	if err != nil {
 		return plane.Result{}, err
 	}
-	r := plane.Result{ID: d.ID, Rollout: j.Rollout, Observed: d.Current, Steps: []string{"preflight"}}
+
 	step := func(name string, fn func(context.Context) error) bool {
 		r.Steps = append(r.Steps, name)
 		if err := fn(ctx); err != nil {
