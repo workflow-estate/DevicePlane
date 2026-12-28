@@ -7,6 +7,8 @@ firmware, drain workloads or check application health. A reboot can revert the
 module. Existing PCI inventory, simulator agents and the plaintext API cannot
 participate.
 
+For coordinated firmware and driver changes use the [lifecycle agent](LIFECYCLE.md).
+
 ## Enrollment
 
 Use a dedicated CA with controlled issuance. Supply DP_CA (CA PEM), DP_CERT

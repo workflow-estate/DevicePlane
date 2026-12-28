@@ -87,7 +87,7 @@ and run dp-agent driver or firmware on a
 trusted operator host with operator mTLS credentials. Keep operator keys
 off fleet agents. Set DEVICEPLANE_URL, DP_CA, DP_CERT and DP_KEY. Commands
 check online approval even on cache hits, activation and verification. They
-fail if the manager is unreachable. Firmware flashing remains local. Journal
+fail if the manager is unreachable. For managed fleet flashing, see [Linux lifecycle](LIFECYCLE.md). Journal
 inspection and emergency recovery remain available offline.
 
 ```sh
