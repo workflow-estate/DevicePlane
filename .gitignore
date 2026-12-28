@@ -5,3 +5,5 @@
 /.deviceplane-cache/
 *.pem
 /dist/
+
+__pycache__/

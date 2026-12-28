@@ -291,6 +291,30 @@ completion after restart. The script removes its container and temporary files
 on success or failure. Docker may retain build cache and images.
 It leaves the installed agent, live control plane and guest drivers untouched.
 
+### Real kernel module upgrade and recovery on Apple Silicon
+
+Run `python3 tests/lima/driver_recovery.py` from the repository root. Use Go
+1.22+, Python 3.9+ and Lima with Apple's `vz` driver. Allow network access for
+the Ubuntu 24.04 ARM64 image and build packages. The guest needs matching
+kernel headers and a kernel that accepts locally built modules.
+
+The runner creates a unique `dp-driver-test-*` VM with two CPUs, 2 GiB RAM,
+a 12 GiB sparse disk and no shared host directories. It runs the local
+`dp-agent driver` and `recover` commands independently of Docker and
+`dp-guest`. Only run the Python entry point. The shell scripts are guest-only.
+
+The test builds three versions of the hardware-independent QEMU fixture and
+signs the upgrade plans with a temporary key. It checks the live module version
+and journal after a rejected v3 insertion, crashes after removal and insertion,
+and a successful v1 to v2 upgrade. A private mount namespace confines the
+kmod wrappers to the test. The runner then force-stops the VM during removal
+and boots the same disk. Recovery must reject the previous boot's backup.
+The harness reloads installed v1 and checks that the agent confirms it.
+
+The runner deletes its VM on exit, including on test failure. If the runner
+itself is killed, use `limactl list` to identify the leftover test VM and
+`limactl delete --force <test-vm-name>` to remove it.
+
 ## QEMU integration and fault injection (milestone 2.7)
 
 Run the [two-boot integration test](tests/qemu/run.sh) as an unprivileged user on x86-64 Linux. It uses QEMU software emulation, no guest network, a temporary ext4 image and a custom module with no hardware bindings. The host never loads the module. The guest runs the production agent binary with real kmod commands. Fault injection is confined to [guest wrappers](tests/qemu/inject.sh).
