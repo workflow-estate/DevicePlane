@@ -4,6 +4,44 @@ DevicePlane coordinates firmware and driver updates across physical and virtuali
 
 Real firmware and driver operations require the [repository manager](REPOSITORIES.md), mTLS and an approved release. The development simulator uses a separate plaintext API. It cannot install hardware updates.
 
+## Architecture
+
+Only the repository manager contacts upstream repositories for hardware
+updates. It keeps upstream credentials on the server and verifies each
+bundle signature, payload size and SHA-256 digest before cataloging a release.
+
+```mermaid
+flowchart TB
+    Source["HTTPS repositories"] -->|Signed bundles and binaries| Manager
+    Operator["Operator · dpctl"] -->|Approve, revoke or submit a rollout| API
+
+    subgraph Server["DevicePlane control plane"]
+        Manager["Required repository manager"] --> Catalog[("Release catalog and approval history")]
+        Manager --> Mirror[("Verified artifact mirror")]
+        API["mTLS API"] -->|Record decisions and check approval| Catalog
+        API <-->|Assignments and results| Controller["Fleet controller"]
+        Mirror -->|Approved files by digest| API
+    end
+
+    Fleet["Fleet agent"] -->|Poll, claim and report| API
+    API -->|Assigned driver and payload| Fleet
+    Local["Local agent with operator credentials"] -->|Check release approval| API
+    API -->|Approved payload on cache miss| Local
+    Fleet -->|Verify and apply| Module["Idle Linux driver module"]
+    Local -->|Verify and apply| Device["Local driver or device firmware"]
+```
+
+**Fleet drivers.** Only the current target can start a download within five
+minutes of polling. The server checks approval again at claim time.
+See the [fleet maintenance procedure](DRIVER_FLEET.md#maintenance-procedure).
+
+**Local updates.** Driver and firmware commands check approval online even
+when the payload is cached. Firmware flashing stays local. Emergency recovery
+can run offline. See [repository setup and approval](REPOSITORIES.md).
+
+The diagram covers hardware updates. The separate `-simulate` mode runs
+without the repository manager and cannot install hardware updates.
+
 ## Run the demo
 
 Use Go 1.22 or newer. There are no external Go dependencies.
