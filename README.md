@@ -1,6 +1,6 @@
 # DevicePlane
 
-DevicePlane coordinates firmware and driver updates across physical and virtualised infrastructure. This first Go prototype runs locally. Real Linux PCI inventory is read-only. Fleet rollouts run in a simulator. Separate local Linux commands can replace an idle module or update device firmware.
+DevicePlane coordinates firmware and driver updates across physical and virtualised infrastructure. This first Go prototype runs locally. Real Linux PCI inventory is read-only. Fleet rollouts default to simulation. An [experimental mTLS driver fleet](DRIVER_FLEET.md) supports real runtime updates of idle Linux modules. Separate local Linux commands can replace an idle module or update device firmware.
 
 ## Run the demo
 

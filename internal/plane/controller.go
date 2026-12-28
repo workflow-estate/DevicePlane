@@ -33,13 +33,15 @@ type Result struct {
 }
 
 type Rollout struct {
-	ID int `json:"id"`
+	Claimed bool `json:"claimed,omitempty"`
+	ID      int  `json:"id"`
 	Plan
 	Status  string   `json:"status"`
 	Results []Result `json:"results"`
 }
 
 type State struct {
+	Fleet   bool              `json:"driver_fleet,omitempty"`
 	Devices map[string]Device `json:"devices"`
 	History []Rollout         `json:"rollouts"`
 }
@@ -84,7 +86,7 @@ func (s *State) Start(p Plan) error {
 	if b.FirmwareTarget != nil {
 		return errors.New("firmware releases require local dp-agent firmware execution")
 	}
-	if b.Module != "" {
+	if b.Module != "" && !s.Fleet {
 		return errors.New("module releases require local dp-agent driver execution")
 	}
 	if err := b.Validate(); err != nil {
@@ -96,7 +98,7 @@ func (s *State) Start(p Plan) error {
 	seen := map[string]bool{}
 	for _, id := range p.Targets {
 		d, ok := s.Devices[id]
-		if !ok || seen[id] || d.Provider != "sim" || (d.Owner != "host" && d.Owner != "hypervisor") || d.Model != b.Model || d.Current != b.From {
+		if !ok || seen[id] || !compatible(s.Fleet, d, b) || d.Model != b.Model || d.Current != b.From {
 			return fmt.Errorf("unknown, duplicate, incompatible or unauthorised target %q", id)
 		}
 		seen[id] = true
@@ -127,6 +129,7 @@ func (s *State) Finish(v Result) error {
 		return errors.New("stale or out-of-order report")
 	}
 	r := s.active()
+	r.Claimed = false
 	r.Results = append(r.Results, v)
 	d := j.Device
 	d.Current = v.Observed

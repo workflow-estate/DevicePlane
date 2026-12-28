@@ -22,6 +22,10 @@ func check(err error) {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "fleet-driver" {
+		check(fleetDriver(os.Args[2:]))
+		return
+	}
 	if len(os.Args) > 1 && (os.Args[1] == "journal" || os.Args[1] == "recover") {
 		check(recoveryCommand(os.Args[1], os.Args[2:]))
 		return

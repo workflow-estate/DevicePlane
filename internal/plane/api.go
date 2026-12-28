@@ -52,6 +52,12 @@ func (a *API) save(data []byte) error {
 	}
 	if err = os.Rename(f.Name(), a.path); err == nil {
 		a.data = data
+		dir, e := os.Open(filepath.Dir(a.path))
+		if e != nil {
+			return e
+		}
+		defer dir.Close()
+		return dir.Sync()
 	}
 	return err
 }
@@ -113,6 +119,10 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var s State
 	if err := json.Unmarshal(a.data, &s); err != nil {
 		http.Error(w, "invalid state", 500)
+		return
+	}
+	if s.Fleet {
+		http.Error(w, "fleet state requires mTLS", 403)
 		return
 	}
 	var err error
