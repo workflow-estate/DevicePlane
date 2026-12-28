@@ -29,7 +29,7 @@ deviceplane -repositories /etc/deviceplane/repositories.json -fleet-trust-key /e
 ```
 
 Use a reachable private interface for remote hosts. Set DEVICEPLANE_URL to the
-matching HTTPS origin without a trailing slash on all clients. The [required repository manager](REPOSITORIES.md) uses system HTTPS roots for upstream requests. Agents fetch from the control plane over mTLS.
+matching HTTPS origin without a trailing slash on all clients. The [repository manager](REPOSITORIES.md) uses system HTTPS roots for upstream requests. Agents fetch from the control plane over mTLS.
 
 ## Maintenance procedure
 

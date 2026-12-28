@@ -16,7 +16,7 @@ flowchart TB
     Operator["Operator · dpctl"] -->|Approve, revoke or submit a rollout| API
 
     subgraph Server["DevicePlane control plane"]
-        Manager["Required repository manager"] --> Catalog[("Release catalog and approval history")]
+        Manager["Repository manager"] --> Catalog[("Release catalog and approval history")]
         Manager --> Mirror[("Verified artifact mirror")]
         API["mTLS API"] -->|Record decisions and check approval| Catalog
         API <-->|Assignments and results| Controller["Fleet controller"]
