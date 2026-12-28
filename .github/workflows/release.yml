@@ -78,7 +78,7 @@ jobs:
       - name: Smoke test non-root image
         run: |
           docker buildx build --load -t dp-test -f packaging/Dockerfile image
-          docker run -d --name dp-test -p 127.0.0.1:18080:8080 dp-test
+          docker run -d --name dp-test -p 127.0.0.1:18080:8080 dp-test -simulate -listen-address 0.0.0.0
           trap 'docker rm -f dp-test' EXIT
           curl --retry 5 --retry-connrefused -fsS http://127.0.0.1:18080/v1/state
           curl -fsS -H 'Content-Type: application/json' -d '{"id":"test","model":"nic","owner":"host","provider":"pci"}' http://127.0.0.1:18080/v1/devices

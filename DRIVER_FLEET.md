@@ -24,13 +24,12 @@ Give the server a new persistent state path owned by one process. Do not share
 or restore an older snapshot while agents are operating.
 
 ```sh
-deviceplane -fleet-trust-key /etc/deviceplane/release.pub -state /data/fleet.json \
+deviceplane -repositories /etc/deviceplane/repositories.json -fleet-trust-key /etc/deviceplane/release.pub -state /data/fleet.json \
   -listen-address 127.0.0.1 -port 8443
 ```
 
 Use a reachable private interface for remote hosts. Set DEVICEPLANE_URL to the
-matching HTTPS origin without a trailing slash on all clients. The artifact
-server uses the agent's system HTTPS trust store separately.
+matching HTTPS origin without a trailing slash on all clients. The [required repository manager](REPOSITORIES.md) uses system HTTPS roots for upstream requests. Agents fetch from the control plane over mTLS.
 
 ## Maintenance procedure
 
@@ -48,7 +47,7 @@ server uses the agent's system HTTPS trust store separately.
    a signed driver-only bundle as for the local driver command. Set plan
    targets to the enrolled IDs in canary-first order. The release signature
    covers the bundle. The authenticated operator controls target selection.
-   Submit with `dpctl rollout signed-plan.json`.
+   Publish the signed bundle, review it with `dpctl catalog`, and run `dpctl approve ID`. Submit with `dpctl rollout signed-plan.json`.
 3. Repeat the host command for the eligible target to stage and preflight.
    Confirm it prints `ready`. During the approved maintenance window repeat
    with `-apply` to claim and execute one assignment. A host with no job only

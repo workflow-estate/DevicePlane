@@ -17,6 +17,7 @@ import (
 )
 
 type Cache struct {
+	Mirror    string // Trusted mTLS endpoint prefix, followed by the artifact digest.
 	Dir       string
 	Key       ed25519.PublicKey
 	Transport http.RoundTripper
@@ -98,7 +99,11 @@ func (c Cache) fetch(ctx context.Context, a sdk.Artifact) (string, error) {
 		return "", err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.URL, nil)
+	target := a.URL
+	if c.Mirror != "" {
+		target = c.Mirror + a.SHA256
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return "", errors.New("invalid download request")
 	}

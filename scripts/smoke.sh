@@ -11,7 +11,7 @@ trap cleanup EXIT
 go build -o "$tmp/" ./cmd/...
 port=${PORT:-18091}
 export DEVICEPLANE_URL=http://127.0.0.1:$port
-"$tmp/deviceplane" -state "$tmp/state.json" -port "$port" &
+"$tmp/deviceplane" -simulate -state "$tmp/state.json" -port "$port" &
 pid=$!
 sleep 1
 kill -0 "$pid"

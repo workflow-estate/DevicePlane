@@ -123,7 +123,7 @@ def main():
         cleanup.callback(run, *SHELL, "rm", "-f", binary)
         with (tmp / "dp-agent").open("rb") as stream:
             run(*SHELL, "sh", "-c", f"cat > {binary} && chmod 700 {binary}", stdin=stream)
-        container = run(*DOCKER, "run", "-d", "-p", "127.0.0.1::8080", image)
+        container = run(*DOCKER, "run", "-d", "-p", "127.0.0.1::8080", image, "-simulate", "-listen-address", "0.0.0.0")
         cleanup.callback(run, *DOCKER, "rm", "-f", container)
         exercise(container, binary, tmp / "dpctl")
 

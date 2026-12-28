@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"log"
+	"net/url"
 	"os"
 
 	"github.com/workflow-estate/DevicePlane/internal/artifact"
@@ -31,6 +32,18 @@ func readJSON(path string, dst any) {
 
 func main() {
 	args := os.Args[1:]
+	if len(args) == 1 && args[0] == "catalog" {
+		var catalog json.RawMessage
+		check(client.Fleet("catalog", nil, &catalog))
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		check(enc.Encode(catalog))
+		return
+	}
+	if len(args) == 2 && (args[0] == "approve" || args[0] == "revoke") {
+		check(client.Fleet(args[0]+"?release="+url.QueryEscape(args[1]), struct{}{}, nil))
+		return
+	}
 	if len(args) == 2 && args[0] == "plan" {
 		var req planner.Request
 		readJSON(args[1], &req)
@@ -55,7 +68,7 @@ func main() {
 		check(err)
 		check(client.Call("rollouts", json.RawMessage(data), nil))
 	} else if len(args) != 1 || args[0] != "status" {
-		log.Fatal("usage: dpctl status | dpctl plan HOST.json | dpctl rollout PLAN.json | dpctl sign PLAN.json PRIVATE.pem")
+		log.Fatal("usage: dpctl catalog | dpctl approve ID | dpctl revoke ID | dpctl status | dpctl plan HOST.json | dpctl rollout PLAN.json | dpctl sign PLAN.json PRIVATE.pem")
 	}
 	var state plane.State
 	check(client.Call("state", nil, &state))

@@ -34,6 +34,7 @@ for exe in "$root/bin/kmod" "$root/bin/busybox"; do
 done
 install -m755 tests/qemu/init.sh "$root/init"
 CGO_ENABLED=0 go build -o "$root/bin/dp-agent" ./cmd/dp-agent
+CGO_ENABLED=0 go build -o "$root/bin/fixturemanager" ./tests/fixturemanager
 go build -o "$work/dpctl" ./cmd/dpctl
 openssl genpkey -algorithm ED25519 -out "$work/key.pem"
 openssl pkey -in "$work/key.pem" -pubout -out "$root/pub.pem"

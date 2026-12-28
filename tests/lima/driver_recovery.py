@@ -35,11 +35,11 @@ exit 1
 
 def payload(tmp):
     linux = dict(os.environ, GOOS="linux", GOARCH="arm64", CGO_ENABLED="0")
-    subprocess.run(["go", "build", "-o", str(tmp) + "/", "./cmd/dp-agent", "./cmd/dpctl"],
+    subprocess.run(["go", "build", "-o", str(tmp) + "/", "./cmd/dp-agent", "./cmd/dpctl", "./tests/fixturemanager"],
                    env=linux, cwd=ROOT, check=True, timeout=180)
     archive = tmp / "test.tar"
     with tarfile.open(archive, "w") as out:
-        for path in (tmp / "dp-agent", tmp / "dpctl", HERE / "driver-guest.sh",
+        for path in (tmp / "dp-agent", tmp / "dpctl", tmp / "fixturemanager", HERE / "driver-guest.sh",
                      HERE / "inject.sh", ROOT / "tests/qemu/Makefile",
                      ROOT / "tests/qemu/dp_fixture.c"):
             out.add(path, arcname=path.name)

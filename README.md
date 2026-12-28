@@ -2,6 +2,8 @@
 
 DevicePlane coordinates firmware and driver updates across physical and virtualised infrastructure. This first Go prototype runs locally. Real Linux PCI inventory is read-only. Fleet rollouts default to simulation. An [experimental mTLS driver fleet](DRIVER_FLEET.md) supports real runtime updates of idle Linux modules. Separate local Linux commands can replace an idle module or update device firmware.
 
+Real firmware and driver operations require the [repository manager](REPOSITORIES.md), mTLS and an approved release. The development simulator uses a separate plaintext API. It cannot install hardware updates.
+
 ## Run the demo
 
 Use Go 1.22 or newer. There are no external Go dependencies.
@@ -20,7 +22,7 @@ From the repository root, build the three binaries and start the server.
 
 ```sh
 go build -o bin/ ./cmd/...
-bin/deviceplane -state deviceplane.json
+bin/deviceplane -simulate -state deviceplane.json
 ```
 
 In another terminal, register two simulated NICs and submit the example plan.
@@ -46,7 +48,7 @@ Add `-publish` to register the scan. IDs combine node name and PCI address. The 
 
 ## Control plane
 
-The API embeds the rollout controller. One process owns one JSON snapshot file. A mutex serialises mutations and the server replaces the snapshot before acknowledging writes. Restart with the same path to continue. Only one rollout runs at a time.
+In `-simulate` mode the API embeds the rollout controller. One process owns one JSON snapshot file. A mutex serialises mutations and the server replaces the snapshot before acknowledging writes. Restart with the same path to continue. Only one rollout runs at a time.
 
 | HTTP request | Operation |
 | --- | --- |
@@ -84,6 +86,8 @@ Each call to `Updater.Open` validates the job without modifying the device and r
 Run `go test -race ./...` for capability, isolation, failure and controller tests. See [the test plugin](internal/agent/plugin_test.go) for a fault-injection example.
 
 ## Signed artifacts (milestone 2.2)
+
+See the [repository manager guide](REPOSITORIES.md) for private HTTPS sources, mirrored downloads and fleet approvals.
 
 Run `sh scripts/signed-smoke.sh` with Go, OpenSSL and Python 3 to try a complete local release. The demo rejects an unsigned rollout, downloads two signed-manifest payloads over HTTPS, stops the file server and runs the second simulated device from the verified cache.
 
@@ -138,6 +142,8 @@ bin/dpctl status
 
 The [driver engine](plugins/linuxdriver) supports a single idle, versioned, loadable module on a Linux maintenance host. Use a disposable test host with console access. The controller rejects module releases. No remote API request can invoke this command.
 
+Configure [operator mTLS](DRIVER_FLEET.md) and publish and approve the signed bundle through the [manager](REPOSITORIES.md) before running the agent.
+
 1. Install the kmod tools and build the binaries as above. Use a trusted local workspace, cache, temporary directory and independently provisioned release public key.
 2. Copy [examples/driver.json](examples/driver.json) to `driver.json`. Set the actual module name, model, versions, HTTPS URL, byte count and SHA-256 digest of the uncompressed candidate .ko file. Keep firmware unchanged and targets empty. The module name is canonical, with underscores. Model and firmware are operator assertions. The agent checks the model against the command line and does not probe hardware firmware.
 3. Sign on the release machine and run preflight locally on the target.
@@ -165,6 +171,8 @@ Run `go test -race ./plugins/linuxdriver ./internal/artifact` for isolated tests
 The [Linux firmware engine](plugins/firmware) operates on one explicitly selected device. Fleet execution is disabled. These adapters have been tested with command fixtures only. Firmware changes can interrupt service and may be irreversible. Use a dedicated lab host with exclusive device ownership, drained workloads, console access and a vendor recovery procedure. The agent does not establish those conditions for you.
 
 ### Prepare a signed release
+
+Configure operator mTLS and publish and approve the signed bundle through the [manager](REPOSITORIES.md) before running any firmware command.
 
 Copy [examples/firmware.json](examples/firmware.json) to `firmware.json`. Set the exact device identity, model, versions, URL, byte count and SHA-256 digest. Keep the driver version unchanged and targets empty. The unchanged driver is an operator assertion. Use the key setup from milestone 2.2. Keep the private signing key off the device host.
 
@@ -350,7 +358,7 @@ The script exits nonzero on a missing checkpoint or a 120-second per-boot timeou
 
 [GitHub Releases](https://github.com/workflow-estate/DevicePlane/releases) distributes deviceplane, dp-agent and dpctl separately for amd64 and arm64. Choose a tar archive, Debian package or RPM. The agent package includes a disabled one-shot systemd service that logs local PCI inventory. Set the ownership label in /etc/deviceplane/agent.env. No service runs hardware writes.
 
-The control plane image is published at ghcr.io/workflow-estate/deviceplane with a version tag. It runs as UID 65532 and stores snapshots in /data. Keep this unauthenticated API on a trusted network. The image listens on all interfaces inside the container. Publish to loopback only and isolate it from untrusted containers.
+The control plane image is published at ghcr.io/workflow-estate/deviceplane with a version tag. It runs as UID 65532 and stores snapshots in /data. For builds from this tree, supply the [managed server arguments](REPOSITORIES.md), mounted credentials and CA roots. Use `-simulate -listen-address 0.0.0.0` only for the isolated demo. The following legacy image predates the manager. Keep its unauthenticated API on a trusted network. The image listens on all interfaces inside the container. Publish to loopback only and isolate it from untrusted containers.
 
 ```sh
 docker run --rm -p 127.0.0.1:8080:8080 -v deviceplane-state:/data ghcr.io/workflow-estate/deviceplane:v0.1.0

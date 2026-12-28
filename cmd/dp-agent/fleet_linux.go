@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"github.com/workflow-estate/DevicePlane/internal/artifact"
 	"github.com/workflow-estate/DevicePlane/internal/client"
 	"github.com/workflow-estate/DevicePlane/internal/plane"
+	"github.com/workflow-estate/DevicePlane/internal/repository"
 	"github.com/workflow-estate/DevicePlane/plugins/linuxdriver"
 	"github.com/workflow-estate/DevicePlane/sdk"
 )
@@ -63,6 +65,12 @@ func fleetDriver(args []string) error {
 	if err = cache.Authenticate(b); err != nil {
 		return err
 	}
+	if !j.Mirrored {
+		return errors.New("fleet job requires repository manager")
+	}
+	if err := useMirror(&cache, b); err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 	if *apply {
@@ -97,4 +105,37 @@ func fleetDriver(args []string) error {
 		}
 	}
 	return errors.Join(execution, probe, err)
+}
+
+func useMirror(cache *artifact.Cache, b sdk.Bundle) error {
+	base := os.Getenv("DEVICEPLANE_URL")
+	u, err := url.Parse(base)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery || strings.Contains(base, "#") {
+		return errors.New("mirror requires DEVICEPLANE_URL=https://host:port")
+	}
+	cfg, e := client.TLS(os.Getenv("DP_CA"), os.Getenv("DP_CERT"), os.Getenv("DP_KEY"), false)
+	if e != nil {
+		return e
+	}
+	cache.Transport = &http.Transport{TLSClientConfig: cfg, DisableKeepAlives: true}
+	cache.Mirror = base + "/v1/artifacts?release=" + repository.ID(b) + "&sha256="
+	return nil
+}
+
+func authorizeLocal(store *artifact.Cache, b sdk.Bundle) error {
+	if err := store.Authenticate(b); err != nil {
+		return err
+	}
+	if err := useMirror(store, b); err != nil {
+		return err
+	}
+	id := repository.ID(b)
+	var approved string
+	if err := client.Fleet("approval?release="+id, nil, &approved); err != nil {
+		return err
+	}
+	if approved != id {
+		return errors.New("repository approval does not match release")
+	}
+	return nil
 }

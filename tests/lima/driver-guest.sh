@@ -83,6 +83,10 @@ test ! -e "$version"
 test "$(readlink /proc/self/ns/mnt)" != "$(readlink /proc/1/ns/mnt)"
 cat "$boot" >boot-id
 build
+./fixturemanager &
+manager=$!
+while [ ! -s ./dp-fixture.env ]; do kill -0 "$manager"; sleep 1; done
+. ./dp-fixture.env
 # Shadow only this process tree's kmod entry points. Keep the real kmod binary.
 mkdir tools
 ln -s /usr/bin/kmod insmod

@@ -19,7 +19,7 @@ openssl genpkey -algorithm ED25519 -out "$tmp/sign.pem"
 openssl pkey -in "$tmp/sign.pem" -pubout -out "$tmp/public.pem"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
   -addext subjectAltName=IP:127.0.0.1 -keyout "$tmp/tls.key" -out "$SSL_CERT_FILE" 2>/dev/null
-"$tmp/deviceplane" -state "$tmp/state.json" -port "${PORT:-18092}" &
+"$tmp/deviceplane" -simulate -state "$tmp/state.json" -port "${PORT:-18092}" &
 api=$!
 python3 - "$tmp" <<'PY' &
 import hashlib, http.server, json, pathlib, ssl, sys

@@ -7,8 +7,10 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/workflow-estate/DevicePlane/internal/artifact"
+	"github.com/workflow-estate/DevicePlane/internal/repository"
 	"github.com/workflow-estate/DevicePlane/sdk"
 )
 
@@ -26,8 +28,10 @@ type Claim struct {
 	Rollout int    `json:"rollout"`
 }
 
-// DriverFleet owns a dedicated snapshot. Never promote unauthenticated inventory.
-func (a *API) DriverFleet(key ed25519.PublicKey) (http.Handler, error) {
+func (a *API) ManagedFleet(key ed25519.PublicKey, m *repository.Manager) (http.Handler, error) {
+	if m == nil {
+		return nil, errors.New("repository manager required")
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	var s State
@@ -41,6 +45,13 @@ func (a *API) DriverFleet(key ed25519.PublicKey) (http.Handler, error) {
 	}
 	if err = a.save(data); err != nil {
 		return nil, err
+	}
+	// One target is eligible at a time. A fresh poll renews its download window.
+	var grant struct {
+		release string
+		id      string
+		rollout int
+		until   time.Time
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) == 0 || len(r.TLS.PeerCertificates[0].URIs) != 1 {
@@ -61,6 +72,50 @@ func (a *API) DriverFleet(key ed25519.PublicKey) (http.Handler, error) {
 		var v Result
 		var body any
 		route := r.Method + " " + r.URL.Path
+		q := r.URL.Query()
+		switch {
+		case operator && route == "GET /v1/approval":
+			if !m.ApprovedID(q.Get("release")) {
+				http.Error(w, "release not approved", 403)
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(q.Get("release"))
+			return
+		case operator && route == "GET /v1/catalog":
+			m.Catalog(w)
+			return
+		case operator && (route == "POST /v1/approve" || route == "POST /v1/revoke"):
+			a.mu.Lock()
+			if route == "POST /v1/revoke" && grant.release == q.Get("release") {
+				grant.until = time.Time{}
+			}
+			err := m.Decide(q.Get("release"), r.TLS.PeerCertificates[0].SerialNumber.String(), route == "POST /v1/approve")
+			a.mu.Unlock()
+			if err != nil {
+				http.Error(w, "decision failed", 409)
+				return
+			}
+			w.WriteHeader(204)
+			return
+		case route == "GET /v1/artifacts":
+			release := q.Get("release")
+			if !operator {
+				a.mu.Lock()
+				var state State
+				err := json.Unmarshal(a.data, &state)
+				window := grant
+				a.mu.Unlock()
+				j := state.Next(id)
+				if err != nil || j == nil || window.id != id || window.rollout != j.Rollout || !time.Now().Before(window.until) || repository.ID(j.Bundle) != release {
+					http.Error(w, "no assignment", 403)
+					return
+				}
+			}
+			m.Serve(w, r, release, q.Get("sha256"))
+			return
+		}
 		switch {
 		case operator && route == "GET /v1/state":
 		case operator && route == "POST /v1/rollouts":
@@ -94,9 +149,30 @@ func (a *API) DriverFleet(key ed25519.PublicKey) (http.Handler, error) {
 			if operator {
 				w.Write(a.data)
 			} else {
-				json.NewEncoder(w).Encode(state.Next(id))
+				j := state.Next(id)
+				if j != nil {
+					if !m.Approved(j.Bundle) {
+						http.Error(w, "release not approved", 403)
+						return
+					}
+					grant.release = repository.ID(j.Bundle)
+					grant.id, grant.rollout, grant.until = id, j.Rollout, time.Now().Add(5*time.Minute)
+					j.Mirrored = true
+				}
+				json.NewEncoder(w).Encode(j)
 			}
 			return
+		}
+		if body == &p && !m.Approved(p.Bundle) {
+			http.Error(w, "release not approved", 409)
+			return
+		}
+		if body == &c {
+			j := state.Next(id)
+			if j == nil || !m.Approved(j.Bundle) {
+				http.Error(w, "release not approved", 409)
+				return
+			}
 		}
 		if err := state.mutateFleet(id, body, artifact.Cache{Key: key}); err != nil {
 			http.Error(w, err.Error(), 409)

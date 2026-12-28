@@ -61,10 +61,11 @@ func firmwareCommand(args []string) error {
 	}
 	ctx := context.Background()
 	store := artifact.Cache{Dir: *cache, Key: key}
+	if err := authorizeLocal(&store, p.Bundle); err != nil {
+		return err
+	}
 	staged := p.Bundle
-	if *op == "verify" || *op == "activate" {
-		err = store.Authenticate(staged)
-	} else {
+	if *op != "verify" && *op != "activate" {
 		staged, err = store.Stage(ctx, staged)
 	}
 	if err != nil {

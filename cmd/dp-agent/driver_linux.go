@@ -48,7 +48,11 @@ func driver(args []string) error {
 		return err
 	}
 	ctx := context.Background()
-	staged, err := (artifact.Cache{Dir: *cache, Key: key}).Stage(ctx, p.Bundle)
+	store := artifact.Cache{Dir: *cache, Key: key}
+	if err := authorizeLocal(&store, p.Bundle); err != nil {
+		return err
+	}
+	staged, err := store.Stage(ctx, p.Bundle)
 	if err != nil {
 		return err
 	}

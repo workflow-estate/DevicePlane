@@ -19,9 +19,10 @@ type Plan struct {
 }
 
 type Job struct {
-	Rollout int    `json:"rollout"`
-	Device  Device `json:"device"`
-	Bundle  Bundle `json:"bundle"`
+	Mirrored bool   `json:"mirrored,omitempty"`
+	Rollout  int    `json:"rollout"`
+	Device   Device `json:"device"`
+	Bundle   Bundle `json:"bundle"`
 }
 
 type Result struct {
@@ -112,7 +113,7 @@ func (s *State) Next(id string) *Job {
 	if r == nil || r.Targets[len(r.Results)] != id {
 		return nil
 	}
-	return &Job{r.ID, s.Devices[id], r.Bundle}
+	return &Job{Rollout: r.ID, Device: s.Devices[id], Bundle: r.Bundle}
 }
 
 func (s *State) Finish(v Result) error {

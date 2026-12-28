@@ -46,6 +46,11 @@ if grep -q dp_test=second /proc/cmdline; then
 fi
 
 /real/insmod "$old"
+ip link set lo up
+/bin/fixturemanager &
+manager=$!
+while [ ! -s ./dp-fixture.env ]; do kill -0 "$manager"; sleep 1; done
+. ./dp-fixture.env
 test "$(cat "$version")" = 1
 agent 2 > /tmp/preflight
 grep -F '"status":"ready"' /tmp/preflight
