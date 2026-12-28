@@ -275,6 +275,22 @@ Firmware recovery never issues a flash, activation, reset or reboot. If a vendor
 
 Run `go test -race ./internal/journal ./plugins/linuxdriver ./plugins/firmware` for subprocess exit, lock inheritance, disk errors, backup and journal corruption, simulated boot changes, and device reconciliation tests. These fixtures do not reproduce a physical power failure or guarantee that a particular device can recover from an interrupted flash.
 
+## Lima integration on Apple Silicon
+
+Run `python3 tests/lima/run.py` from the repository root with Go 1.22+, Python 3.9+,
+Rancher Desktop's Docker engine (context `rancher-desktop`) and a running ARM64
+Linux Lima VM named `dp-guest`. The VM needs readable PCI sysfs, executable
+`/tmp` and access to host loopback through Lima's default gateway `192.168.5.2`.
+Set `LIMA_VM` to select another guest or `LIMACTL` to specify the executable path.
+The script checks PATH and Rancher Desktop's bundled Lima automatically.
+
+Each run builds the current checkout and publishes the guest's PCI inventory
+to a temporary container on a dynamic loopback port. Two simulated devices
+exercise canary rollback, a control plane outage during retry, and rollout
+completion after restart. The script removes its container and temporary files
+on success or failure. Docker may retain build cache and images.
+It leaves the installed agent, live control plane and guest drivers untouched.
+
 ## QEMU integration and fault injection (milestone 2.7)
 
 Run the [two-boot integration test](tests/qemu/run.sh) as an unprivileged user on x86-64 Linux. It uses QEMU software emulation, no guest network, a temporary ext4 image and a custom module with no hardware bindings. The host never loads the module. The guest runs the production agent binary with real kmod commands. Fault injection is confined to [guest wrappers](tests/qemu/inject.sh).
