@@ -42,7 +42,8 @@ func (q queue) Swap(i, j int) { q[i], q[j] = q[j], q[i] }
 func (q *queue) Push(x any)   { *q = append(*q, x.(node)) }
 func (q *queue) Pop() any     { n := len(*q) - 1; x := (*q)[n]; *q = (*q)[:n]; return x }
 
-func route(d Device) ([]sdk.Transition, error) {
+// Route selects the least disruptive sequence of eligible transitions.
+func Route(d Device) ([]sdk.Transition, error) {
 	graph := make(map[sdk.Pair][]sdk.Transition)
 	for i, t := range d.Transitions {
 		if err := t.Validate(); err != nil {

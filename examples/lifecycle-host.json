@@ -1,0 +1,11 @@
+{
+  "id": "node1",
+  "module": "demo_nic",
+  "firmware_target": {
+    "backend": "devlink",
+    "device": "pci/0000:01:00.0",
+    "serial": "LAB-001",
+    "version_key": "fw"
+  },
+  "hook": "/etc/deviceplane/maintenance"
+}

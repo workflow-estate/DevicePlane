@@ -1,6 +1,6 @@
 # DevicePlane
 
-DevicePlane coordinates firmware and driver updates across physical and virtualised infrastructure. This first Go prototype runs locally. Real Linux PCI inventory is read-only. Fleet rollouts default to simulation. An [experimental mTLS driver fleet](DRIVER_FLEET.md) supports real runtime updates of idle Linux modules. Separate local Linux commands can replace an idle module or update device firmware.
+DevicePlane coordinates firmware and driver updates across physical and virtualised infrastructure. The [experimental Linux fleet workflow](LIFECYCLE.md) sequences firmware and driver updates across enrolled hosts. The [driver-only pilot](DRIVER_FLEET.md) supports idle Linux modules. Separate local Linux commands can replace an idle module or update device firmware.
 
 Real firmware and driver operations require the [repository manager](REPOSITORIES.md), mTLS and an approved release. The development simulator uses a separate plaintext API. It cannot install hardware updates.
 
@@ -24,19 +24,22 @@ flowchart TB
     end
 
     Fleet["Fleet agent"] -->|Poll, claim and report| API
-    API -->|Assigned driver and payload| Fleet
+    API -->|Assigned release and payload| Fleet
     Local["Local agent with operator credentials"] -->|Check release approval| API
     API -->|Approved payload on cache miss| Local
-    Fleet -->|Verify and apply| Module["Idle Linux driver module"]
+    Fleet -->|Drain and check health| Hooks["Local workload hooks"]
+    Fleet -->|Apply and verify| Hardware["Firmware or idle driver module"]
+    Hardware -->|Activation pending| Restart["Checkpoint and reboot"]
+    Restart -->|Verify after boot| Fleet
     Local -->|Verify and apply| Device["Local driver or device firmware"]
 ```
 
-**Fleet drivers.** Only the current target can start a download within five
+**Fleet updates.** Only the current target can start a download within five
 minutes of polling. The server checks approval again at claim time.
-See the [fleet maintenance procedure](DRIVER_FLEET.md#maintenance-procedure).
+See [canary sequencing, reboot and quarantine](LIFECYCLE.md).
 
 **Local updates.** Driver and firmware commands check approval online even
-when the payload is cached. Firmware flashing stays local. Emergency recovery
+when the payload is cached. Emergency recovery
 can run offline. See [repository setup and approval](REPOSITORIES.md).
 
 The diagram covers hardware updates. The separate `-simulate` mode runs
@@ -117,7 +120,7 @@ The public [Go SDK](sdk/plugin.go) defines in-process plugins. Plugins are compi
 | [pci](plugins/pci/pci.go) | Linux sysfs | Unavailable |
 | [sim](plugins/sim/sim.go) | CLI registration | In-memory simulation |
 
-To add a provider, implement `sdk.Plugin.Name` and one or both of `sdk.Discoverer` and `sdk.Updater`. Register it in `agent.Builtins`. Registration alone cannot enable hardware writes. The controller and agent both restrict updates to the simulator.
+To add a provider, implement `sdk.Plugin.Name` and one or both of `sdk.Discoverer` and `sdk.Updater`. Register it in `agent.Builtins`. Registration alone cannot enable hardware writes. The simulator plugin API cannot trigger hardware writes.
 
 Each call to `Updater.Open` validates the job without modifying the device and returns an isolated session. The agent quiesces the device, calls the two component methods in bundle order, activates, verifies both versions and resumes. On apply, activation or verification failure, the agent requests rollback and verifies the original versions before resuming. A failed rollback or recovery check leaves the simulated device paused for the remainder of that session. No session state survives process exit.
 
@@ -178,7 +181,7 @@ bin/dpctl status
 
 ## Local Linux driver engine (milestone 2.3)
 
-The [driver engine](plugins/linuxdriver) supports a single idle, versioned, loadable module on a Linux maintenance host. Use a disposable test host with console access. The controller rejects module releases. No remote API request can invoke this command.
+The [driver engine](plugins/linuxdriver) supports a single idle, versioned, loadable module on a Linux maintenance host. Use a disposable test host with console access. The simulator rejects module releases. No remote API request can invoke this command.
 
 Configure [operator mTLS](DRIVER_FLEET.md) and publish and approve the signed bundle through the [manager](REPOSITORIES.md) before running the agent.
 
@@ -206,7 +209,7 @@ Run `go test -race ./plugins/linuxdriver ./internal/artifact` for isolated tests
 
 ## Local firmware engine (milestone 2.4)
 
-The [Linux firmware engine](plugins/firmware) operates on one explicitly selected device. Fleet execution is disabled. These adapters have been tested with command fixtures only. Firmware changes can interrupt service and may be irreversible. Use a dedicated lab host with exclusive device ownership, drained workloads, console access and a vendor recovery procedure. The agent does not establish those conditions for you.
+The [Linux firmware engine](plugins/firmware) operates on one explicitly selected device. For fleet execution, use [lifecycle enrollment](LIFECYCLE.md). These adapters have been tested with command fixtures only. Firmware changes can interrupt service and may be irreversible. Use a dedicated lab host with exclusive device ownership, drained workloads, console access and a vendor recovery procedure. The agent does not establish those conditions for you.
 
 ### Prepare a signed release
 
@@ -293,7 +296,7 @@ Linux driver and firmware writes share one root-owned journal at `/var/lib/devic
 
 The agent records the signed release, operation, boot IDs, timestamps and progress before issuing each modifying command. It syncs a temporary file, replaces the record and syncs the directory. A checksum detects accidental changes. Driver replacement saves a separate hashed copy of the original module before removal. A host lock is inherited by hardware commands. The latest transaction stays available until the next one starts.
 
-Only one unresolved hardware operation is allowed per host. A staged firmware release permits activation of that same signed release. Other writes remain blocked until reconciliation. Read-only preflight and firmware verification do not update the journal. Planner reboot groups remain previews. This journal covers local hardware commands, not distributed rollout execution.
+Only one unresolved hardware operation is allowed per host. A staged firmware release permits activation of that same signed release. Other writes remain blocked until reconciliation. Read-only preflight and firmware verification do not update the journal. Planner reboot groups remain previews. The lifecycle agent also persists reboot checkpoints and undelivered reports separately.
 
 ### After an interruption or planned reset
 

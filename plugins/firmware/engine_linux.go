@@ -301,3 +301,18 @@ func (run command) reconcile(ctx context.Context, b sdk.Bundle, op string, confi
 	}
 	return "recovery-required", errors.New("source still running; inspect vendor status before retry")
 }
+
+// Inventory reads identity and running firmware without issuing a write.
+func Inventory(ctx context.Context, t sdk.FirmwareTarget) (string, string, error) {
+	if err := t.Validate(); err != nil {
+		return "", "", err
+	}
+	o, err := command(tool).probe(ctx, t)
+	if err != nil {
+		return "", "", err
+	}
+	if o.model == "" || o.running == "" || o.serial != t.Serial || o.pending != 0 || o.waiting {
+		return "", "", errors.New("device identity mismatch or firmware activation pending")
+	}
+	return o.model, o.running, nil
+}

@@ -21,6 +21,7 @@ func (p Pair) Valid() bool {
 }
 
 type Device struct {
+	TargetID string `json:"target_id,omitempty"`
 	ID       string `json:"id"`
 	Model    string `json:"model"`
 	Owner    string `json:"owner"`

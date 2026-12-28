@@ -1,0 +1,4 @@
+{
+  "targets": ["node1", "node2"],
+  "to": {"firmware": "2", "driver": "2"}
+}

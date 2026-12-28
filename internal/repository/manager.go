@@ -42,7 +42,7 @@ type Entry struct {
 	History    []Decision `json:"history"`
 }
 
-func (e Entry) approved() bool { return len(e.History) > 0 && e.History[len(e.History)-1].Approved }
+func (e Entry) Approved() bool { return len(e.History) > 0 && e.History[len(e.History)-1].Approved }
 
 type Manager struct {
 	cfg     Config
@@ -226,7 +226,7 @@ func (m *Manager) Approved(b sdk.Bundle) bool { return m.ApprovedID(ID(b)) }
 func (m *Manager) ApprovedID(id string) bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return m.entries[id].approved()
+	return m.entries[id].Approved()
 }
 func (m *Manager) Catalog(w http.ResponseWriter) {
 	m.mu.RLock()
@@ -246,7 +246,7 @@ func (m *Manager) Decide(id, operator string, approve bool) error {
 	if !ok {
 		return errors.New("unknown release")
 	}
-	if e.approved() == approve {
+	if e.Approved() == approve {
 		return nil
 	}
 	e.History = append(e.History, Decision{time.Now().UTC(), operator, approve})
@@ -256,7 +256,7 @@ func (m *Manager) Serve(w http.ResponseWriter, r *http.Request, id, digest strin
 	m.mu.RLock()
 	e := m.entries[id]
 	m.mu.RUnlock()
-	if !e.approved() || digest == "" || (e.Bundle.Artifacts.Driver.SHA256 != digest && e.Bundle.Artifacts.Firmware.SHA256 != digest) {
+	if !e.Approved() || digest == "" || (e.Bundle.Artifacts.Driver.SHA256 != digest && e.Bundle.Artifacts.Firmware.SHA256 != digest) {
 		http.Error(w, "forbidden", 403)
 		return
 	}

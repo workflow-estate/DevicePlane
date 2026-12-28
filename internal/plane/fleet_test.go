@@ -194,5 +194,85 @@ func TestFleetTLS(t *testing.T) {
 	call("operator", "revoke?release="+release, p, 204)
 	call("agent/a", route, nil, 403)
 	call("agent/a", "claim", Claim{ID: "a", Rollout: 1}, 409)
+	ts.Close()
+	path = filepath.Join(dir, "lifecycle.json")
+	ts = start()
+	entries := map[string]repository.Entry{}
+	devices := map[string]Device{}
+	for _, id := range p.Targets {
+		target := sdk.FirmwareTarget{Backend: "devlink", Device: "pci/0000:01:00.0", Serial: id, VersionKey: "fw"}
+		d := Device{ID: id, Provider: "linux-lifecycle", Model: "fixture", Owner: "host", Module: "dp_fixture", TargetID: TargetID(target), Current: p.Bundle.From}
+		devices[id] = d
+		call("agent/"+id, "devices", d, 204)
+		fw := Bundle{Model: d.Model, From: d.Current, To: Pair{Driver: "1", Firmware: "2"}, Order: []string{"firmware"}, FirmwareTarget: &target, Artifacts: &sdk.Artifacts{Firmware: p.Bundle.Artifacts.Driver}}
+		must(artifact.Sign(&fw, signer))
+		entries[repository.ID(fw)] = repository.Entry{Bundle: fw, History: []repository.Decision{{Approved: true}}}
+	}
+	driver := p.Bundle
+	driver.From.Firmware = "2"
+	driver.To.Firmware = "2"
+	must(artifact.Sign(&driver, signer))
+	entries[repository.ID(driver)] = repository.Entry{Bundle: driver, History: []repository.Decision{{Approved: true}}}
+	ts.Close()
+	catalog, err = json.Marshal(entries)
+	must(err)
+	must(os.WriteFile(filepath.Join(repo, "catalog.json"), catalog, 0600))
+	manager, err = repository.Open(repository.Config{Directory: repo, Interval: 60}, pub)
+	must(err)
+	ts = start()
+	goal := Goal{Targets: p.Targets, To: driver.To}
+	plan, err := Prepare(goal, State{Fleet: true, Devices: devices}, entries)
+	must(err)
+	if len(plan.Sequences["a"]) != 2 {
+		t.Fatal(plan)
+	}
+	first := plan.Sequences["a"][0]
+	plan.Sequences["a"][0] = plan.Sequences["b"][0]
+	call("operator", "rollouts", plan, 409)
+	plan.Sequences["a"][0] = first
+	call("operator", "revoke?release="+repository.ID(driver), plan, 204)
+	call("operator", "rollouts", plan, 409)
+	call("operator", "approve?release="+repository.ID(driver), plan, 204)
+	call("operator", "rollouts", plan, 204)
+	var previous Result
+	for _, id := range p.Targets {
+		for i, b := range plan.Sequences[id] {
+			if id == "a" && string(bytes.TrimSpace(call("agent/b", "job?id=b", nil, 200))) != "null" {
+				t.Fatal("canary bypass")
+			}
+			var current Job
+			must(json.Unmarshal(call("agent/"+id, "job?id="+id, nil, 200), &current))
+			if current.Step != i+1 || current.Count != 2 || current.Claimed || repository.ID(current.Bundle) != repository.ID(b) {
+				t.Fatal(current)
+			}
+			call("agent/"+id, "claim", Claim{ID: id, Rollout: 1, Step: i}, 409)
+			call("agent/"+id, "claim", Claim{ID: id, Rollout: 1, Step: i + 1}, 204)
+			if i == 0 {
+				ts.Close()
+				ts = start()
+				must(json.Unmarshal(call("agent/"+id, "job?id="+id, nil, 200), &current))
+				if !current.Claimed {
+					t.Fatal("claim lost")
+				}
+			}
+			v := Result{ID: id, Rollout: 1, Step: i + 1, Healthy: true, Observed: b.To, Steps: []string{"drained", "verified", "healthy"}}
+			if id == "b" && i == 1 {
+				v.Healthy = false
+				v.Steps = []string{"quarantined"}
+			}
+			call("agent/"+id, "results", v, 204)
+			call("agent/"+id, "results", v, 204)
+			previous = v
+		}
+	}
+	var end State
+	must(json.Unmarshal(call("operator", "state", nil, 200), &end))
+	if end.Quarantine["b"] != 1 || end.History[0].Status != "failed" || len(end.History[0].Results) != 4 || previous.Healthy {
+		t.Fatal(end)
+	}
+	action := Maintenance{Action: "clear-quarantine", ID: "b", Rollout: 1}
+	call("agent/b", "maintenance", action, 403)
+	call("operator", "maintenance", action, 204)
+	call("operator", "maintenance", action, 409)
 
 }

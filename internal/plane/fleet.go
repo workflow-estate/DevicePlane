@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,6 +25,7 @@ func compatible(fleet bool, d Device, b Bundle) bool {
 var agentID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,80}$`)
 
 type Claim struct {
+	Step    int    `json:"step,omitempty"`
 	ID      string `json:"id"`
 	Rollout int    `json:"rollout"`
 }
@@ -69,6 +71,7 @@ func (a *API) ManagedFleet(key ed25519.PublicKey, m *repository.Manager) (http.H
 		var d Device
 		var p Plan
 		var c Claim
+		var action Maintenance
 		var v Result
 		var body any
 		route := r.Method + " " + r.URL.Path
@@ -108,7 +111,7 @@ func (a *API) ManagedFleet(key ed25519.PublicKey, m *repository.Manager) (http.H
 				window := grant
 				a.mu.Unlock()
 				j := state.Next(id)
-				if err != nil || j == nil || window.id != id || window.rollout != j.Rollout || !time.Now().Before(window.until) || repository.ID(j.Bundle) != release {
+				if err != nil || j == nil || window.release != release || window.id != id || window.rollout != j.Rollout || !time.Now().Before(window.until) || repository.ID(j.Bundle) != release {
 					http.Error(w, "no assignment", 403)
 					return
 				}
@@ -118,6 +121,8 @@ func (a *API) ManagedFleet(key ed25519.PublicKey, m *repository.Manager) (http.H
 		}
 		switch {
 		case operator && route == "GET /v1/state":
+		case operator && route == "POST /v1/maintenance":
+			body = &action
 		case operator && route == "POST /v1/rollouts":
 			body = &p
 		case !operator && route == "POST /v1/devices":
@@ -163,7 +168,7 @@ func (a *API) ManagedFleet(key ed25519.PublicKey, m *repository.Manager) (http.H
 			}
 			return
 		}
-		if body == &p && !m.Approved(p.Bundle) {
+		if body == &p && !p.every(m.Approved) {
 			http.Error(w, "release not approved", 409)
 			return
 		}
@@ -190,34 +195,37 @@ func (a *API) ManagedFleet(key ed25519.PublicKey, m *repository.Manager) (http.H
 func (s *State) mutateFleet(id string, body any, cache artifact.Cache) error {
 	blocked := errors.New("invalid fleet identity, assignment or state")
 	switch x := body.(type) {
+	case *Maintenance:
+		return s.maintenance(*x)
 	case *Device:
-		if x.ID != id || x.Provider != "linux-driver" || x.Owner != "host" || x.Model == "" || !sdk.ValidModuleName(x.Module) || !x.Current.Valid() {
+		if x.ID != id || (x.Provider != "linux-driver" && (x.Provider != "linux-lifecycle" || len(x.TargetID) != 64)) || x.Owner != "host" || x.Model == "" || !sdk.ValidModuleName(x.Module) || !x.Current.Valid() {
 			return blocked
 		}
 		if old, ok := s.Devices[id]; ok && old != *x {
-			if s.active() != nil || old.Model != x.Model || old.Module != x.Module {
+			upgrade := old.Provider == "linux-driver" && x.Provider == "linux-lifecycle"
+			if s.active() != nil || old.Model != x.Model || old.Module != x.Module || !upgrade && (old.Provider != x.Provider || old.TargetID != x.TargetID) {
 				return blocked
 			}
 		}
 		s.Devices[id] = *x
 		return nil
 	case *Plan:
-		if x.Bundle.Module == "" || cache.Authenticate(x.Bundle) != nil {
-			return errors.New("signed module release required")
+		if (x.Sequences == nil && x.Bundle.Module == "") || !x.every(func(b Bundle) bool { return cache.Authenticate(b) == nil }) {
+			return errors.New("signed hardware releases required")
 		}
 		return s.Start(*x)
 	case *Claim:
 		j := s.Next(id)
-		if x.ID != id || j == nil || j.Rollout != x.Rollout || s.active().Claimed {
+		if x.ID != id || j == nil || j.Rollout != x.Rollout || j.Step != x.Step || s.active().Claimed {
 			return blocked
 		}
 		s.active().Claimed = true
 		return nil
 	case *Result:
-		if x.ID != id || (x.Healthy && (len(x.Steps) != 1 || x.Steps[0] != "updated")) {
+		if x.ID != id || (x.Healthy && ((x.Step == 0 && (len(x.Steps) != 1 || x.Steps[0] != "updated")) || (x.Step > 0 && !slices.Equal(x.Steps, []string{"drained", "verified", "healthy"})))) {
 			return blocked
 		}
-		if j := s.Next(id); j != nil && j.Rollout == x.Rollout && !s.active().Claimed {
+		if j := s.Next(id); j != nil && j.Rollout == x.Rollout && j.Step == x.Step && !s.active().Claimed {
 			return blocked
 		}
 		return s.Finish(*x)

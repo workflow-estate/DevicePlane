@@ -80,7 +80,7 @@ func Build(req Request) (Plan, error) {
 			}
 			round = max(round, end)
 		}
-		path, err := route(d)
+		path, err := Route(d)
 		if err != nil {
 			return 0, fmt.Errorf("%s: %w", id, err)
 		}
